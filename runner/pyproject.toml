@@ -1,0 +1,26 @@
+[project]
+name = "alzengebari-runner"
+version = "0.1.0"
+description = "Runs the user's phone requests with Claude on their own PC, asking before risky steps"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["agentring", "claude-agent-sdk>=0.2.205,<0.3"]
+
+[project.scripts]
+alzengebari-runner = "alzengebari_runner.main:main"
+
+[tool.uv.sources]
+agentring = { path = "../daemon", editable = true }
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/alzengebari_runner"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -44,6 +44,7 @@ import dev.agentring.app.Graph
 import dev.agentring.app.R
 import dev.agentring.app.data.Pairing
 import dev.agentring.app.notify.Notifications
+import dev.agentring.core.Approval
 import dev.agentring.core.Message
 import dev.agentring.core.RelayException
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +117,7 @@ fun MessagesScreen(pairing: Pairing) {
             ) {
                 items(messages.asReversed(), key = { it.msgId }) { m ->
                     Bubble(m, showRead = m.msgId == lastReadByAgent)
+                    if (Approval.isCard(m)) ApprovalActions(m, messages)
                 }
             }
         }
@@ -176,6 +178,67 @@ fun MessagesScreen(pairing: Pairing) {
                 }
             }
         }
+    }
+}
+
+/** Approve and refuse buttons under a card. The answer carries the card's id: the runner accepts no other. */
+@Composable
+private fun ApprovalActions(card: Message, messages: List<Message>) {
+    val scope = rememberCoroutineScope()
+    var sending by remember(card.msgId) { mutableStateOf(false) }
+    var failed by remember(card.msgId) { mutableStateOf(false) }
+    var now by remember(card.msgId) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(card.msgId) {
+        while (!Approval.expired(card, now)) {
+            kotlinx.coroutines.delay(5_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    val answer = Approval.answer(card, messages)
+    if (answer != null || Approval.expired(card, now)) {
+        Text(
+            stringResource(if (answer == null) R.string.approval_expired else R.string.approval_answered, answer.orEmpty()),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+        )
+        return
+    }
+    fun send(text: String) {
+        if (sending) return
+        sending = true
+        failed = false
+        scope.launch {
+            try {
+                val generation = Graph.messages.generation
+                val api = Graph.api() ?: error("not paired")
+                val m = withContext(Dispatchers.IO) {
+                    api.postMessage(text, replyTo = card.msgId, clientMsgId = UUID.randomUUID().toString())
+                }
+                Graph.messages.upsert(m, generation = generation)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+            } finally {
+                sending = false
+            }
+        }
+    }
+    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.material3.Button(
+            onClick = { send(Approval.YES) }, enabled = !sending, modifier = Modifier.testTag("approve"),
+        ) { Text(stringResource(R.string.approval_yes)) }
+        androidx.compose.material3.OutlinedButton(
+            onClick = { send(Approval.NO) }, enabled = !sending, modifier = Modifier.testTag("refuse"),
+        ) { Text(stringResource(R.string.approval_no)) }
+    }
+    if (failed) {
+        Text(
+            stringResource(R.string.approval_failed),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 

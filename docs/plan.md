@@ -15,7 +15,7 @@ rings them, connected to Claude, which carries out what they send and reports ba
 | Voice | Gemini Live first, then compare with ElevenLabs on Egyptian Arabic | builder, proposed to the user |
 | WhatsApp | Android share sheet in both directions | builder, proposed to the user |
 | Users | One user first; data kept separate per user from the start | builder, proposed to the user |
-| Where Claude runs | **Open.** Proposal: the user's PC, because the projects are there; requests wait while it is off | user to confirm |
+| Where Claude runs | The user's PC, because the projects are there; requests wait while it is off. See [runner](../runner/README.md) | user |
 
 ## How it fits together
 
@@ -53,7 +53,9 @@ them through the relay's API and stores only what it adds.
 
 ## Known limits
 
-- Without Firebase, messages and calls only arrive while the app is open.
+- The relay accepts one live connection per key. The runner holds it, so the voice AI on
+  the VPS needs its own arrangement before `serve --ai` is switched on.
+- An approved shell command is not sandboxed.
 - WhatsApp's official API bars general-purpose assistants as the main function, except in
   listed countries, and Egypt is not listed. Unofficial libraries risk a banned number.
 - Neither voice provider has been tested on Egyptian Arabic in this project.

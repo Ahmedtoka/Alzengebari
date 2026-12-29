@@ -1,0 +1,107 @@
+"""Decides every tool call: allow, ask the user on the phone, or deny. Unknown means deny."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "WebSearch", "WebFetch"]
+
+# Control characters, and marks that make text look different from what it is.
+_HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+_SECRET = re.compile(
+    r"^(\.env(\..*)?|.*\.(pem|key|p8|p12|pfx|jks|keystore)|id_(rsa|dsa|ecdsa|ed25519).*|\.netrc|\.npmrc|\.pypirc"
+    r"|\.git-credentials|\.?credentials(\..*)?|auth\.json|google-services\.json|.*service-account.*\.json"
+    r"|.*firebase-adminsdk.*\.json|wp-config\.php|api_key)$", re.I)
+SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*",
+                "id_ed25519*", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials*", ".credentials*",
+                "auth.json", "google-services.json", "*service-account*.json", "*firebase-adminsdk*.json",
+                "wp-config.php", "api_key"]
+MAX_DETAIL = 3300  # an approval must show the whole action in one message
+
+
+@dataclass(frozen=True)
+class Decision:
+    kind: Literal["allow", "ask", "deny"]
+    title: str = ""
+    detail: str = ""
+
+
+def deny_rules() -> list[str]:
+    """Keeps Grep and Glob, which walk folders on their own, away from secret files."""
+    return [f"Read(//**/{g})" for g in SECRET_GLOBS]
+
+
+class Policy:
+    def __init__(self, roots: list[Path]):
+        if not roots:
+            raise ValueError("at least one folder is needed")
+        self.roots = [r.resolve(strict=True) for r in roots]
+
+    def _inside(self, raw: Any) -> Path | None:
+        """The real path if it is inside an allowed folder, following links; None otherwise."""
+        if not isinstance(raw, str) or not raw or raw.startswith(("\\\\", "//", "~")) or ":" in raw[2:]:
+            return None
+        if _HIDDEN.search(raw):
+            return None
+        try:
+            p = Path(raw)
+            real = (p if p.is_absolute() else self.roots[0] / p).resolve()
+        except (OSError, ValueError):
+            return None
+        return real if any(real == r or r in real.parents for r in self.roots) else None
+
+    def _hidden_dir(self, p: Path) -> bool:
+        root = next(r for r in self.roots if p == r or r in p.parents)
+        return any(part.startswith(".") for part in p.relative_to(root).parts)
+
+    def decide(self, tool: str, args: dict[str, Any]) -> Decision:
+        if tool in ("Glob", "Grep"):
+            return self._search(tool, args)
+        if tool in ("Read", "Write", "Edit"):
+            return self._file(tool, args)
+        if tool == "WebSearch":
+            return Decision("allow")
+        if tool == "WebFetch":
+            return self._ask("يفتح صفحة على الإنترنت", str(args.get("url", "")))
+        if tool == "Bash":
+            return self._ask("يشغّل أمر على جهازك (الأمر يقدر يوصل لأي حاجة عليه)", str(args.get("command", "")))
+        return Decision("deny", detail=f"{tool} is not allowed")
+
+    def _search(self, tool: str, args: dict[str, Any]) -> Decision:
+        if args.get("path") and self._inside(args["path"]) is None:
+            return Decision("deny", detail="outside the allowed folders")
+        for key in ("pattern", "glob") if tool == "Glob" else ("glob",):
+            v = str(args.get(key) or "")
+            if ".." in v or v.startswith(("/", "\\", "~")) or ":" in v:
+                return Decision("deny", detail="search patterns must stay inside the allowed folders")
+        return Decision("allow")
+
+    def _file(self, tool: str, args: dict[str, Any]) -> Decision:
+        p = self._inside(args.get("file_path"))
+        if p is None:
+            return Decision("deny", detail="outside the allowed folders")
+        if any(_SECRET.match(n.rstrip(". ")) for n in (p.name, Path(str(args["file_path"])).name)):
+            return Decision("deny", detail="secret files are off limits")
+        if tool == "Read":
+            return Decision("allow")
+        if self._hidden_dir(p):
+            body = json.dumps({k: v for k, v in args.items() if k != "file_path"}, ensure_ascii=False, indent=1)
+            return self._ask("يعدّل ملف إعدادات", f"{p}\n{body}")
+        if tool == "Write" and p.exists():
+            return self._ask("يستبدل ملف موجود بالكامل", f"{p}\n\nالمحتوى الجديد:\n{args.get('content', '')}")
+        return Decision("allow")
+
+    @staticmethod
+    def _ask(title: str, detail: str) -> Decision:
+        """Only what can be shown whole and honestly can be approved."""
+        if not detail.strip():
+            return Decision("deny", detail="nothing to approve")
+        if _HIDDEN.search(detail):
+            return Decision("deny", detail="contains hidden characters")
+        if len(detail) > MAX_DETAIL:
+            return Decision("deny", detail=f"too long to show for approval ({len(detail)} characters); use smaller steps")
+        return Decision("ask", title, detail)

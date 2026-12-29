@@ -169,6 +169,11 @@
     <string name="agent_offline">مش متاح</string>
     <string name="agent_unknown">بنشوف…</string>
     <string name="call_agent_named">كلّم %1$s</string>
+    <string name="approval_yes">موافق</string>
+    <string name="approval_no">لأ</string>
+    <string name="approval_answered">ردّك: %1$s</string>
+    <string name="approval_expired">وقت الموافقة خلص</string>
+    <string name="approval_failed">ردّك ما اتبعتش. دوس تاني.</string>
     <string name="messages_empty_title">مفيش رسايل لسه</string>
     <string name="settings_pairing">الربط</string>
     <string name="settings_more">حاجات تانية</string>
