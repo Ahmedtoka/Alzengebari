@@ -78,6 +78,7 @@ object Graph {
         Notifications.cancelMessages(app)
         pairing.clear()
         messages.clear()
+        java.io.File(app.cacheDir, "files").deleteRecursively()
         calls.onActiveCall(null)
         connection.clearStatus()
         push.reset()

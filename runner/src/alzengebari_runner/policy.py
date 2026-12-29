@@ -21,6 +21,7 @@ SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*
                 "auth.json", "google-services.json", "*service-account*.json", "*firebase-adminsdk*.json",
                 "wp-config.php", "api_key"]
 CALL_ME = "mcp__phone__call_me"
+SEND_FILE = "mcp__phone__send_file"
 MAX_DETAIL = 3300  # an approval must show the whole action in one message
 
 
@@ -55,6 +56,11 @@ class Policy:
             return None
         return real if any(real == r or r in real.parents for r in self.roots) else None
 
+    def readable(self, raw: Any) -> Path | None:
+        """The real file behind a path Claude may read, or None."""
+        p = self._inside(raw)
+        return p if p and p.is_file() and self._file("Read", {"file_path": raw}).kind == "allow" else None
+
     def _hidden_dir(self, p: Path) -> bool:
         root = next(r for r in self.roots if p == r or r in p.parents)
         return any(part.startswith(".") for part in p.relative_to(root).parts)
@@ -70,6 +76,8 @@ class Policy:
             return self._ask("يفتح صفحة على الإنترنت", str(args.get("url", "")))
         if tool == "Bash":
             return self._ask("يشغّل أمر على جهازك (الأمر يقدر يوصل لأي حاجة عليه)", str(args.get("command", "")))
+        if tool == SEND_FILE:  # to the user's own phone; same limits as reading it
+            return self._file("Read", args)
         return Decision("deny", detail=f"{tool} is not allowed")
 
     def _search(self, tool: str, args: dict[str, Any]) -> Decision:

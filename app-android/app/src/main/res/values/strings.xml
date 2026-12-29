@@ -62,6 +62,19 @@
     <string name="read">اتقرت</string>
     <string name="send_failed">ما اتبعتتش: %1$s</string>
 
+    <!-- Sharing -->
+    <string name="share">شارك</string>
+    <string name="file_open">افتح</string>
+    <string name="file_failed">الملف ما نزلش. الملفات بتتمسح من السيرفر بعد أسبوع.</string>
+    <string name="file_no_app">مفيش تطبيق يفتح الملف ده</string>
+    <string name="share_title">ابعت للزنجباري</string>
+    <string name="share_words">عاوزه يعمل بيه إيه؟ (اختياري)</string>
+    <string name="share_not_paired">اربط الموبايل بالزنجباري الأول</string>
+    <string name="share_nothing">مفيش حاجة تتبعت</string>
+    <string name="share_too_many">أقصى حاجة 10 ملفات في المرة</string>
+    <string name="share_too_large">فيه ملف أكبر من 25 ميجا</string>
+    <string name="share_failed">ما اتبعتش. جرّب تاني.</string>
+
     <!-- Settings -->
     <string name="settings_relay">السيرفر</string>
     <string name="settings_agent">المساعد</string>

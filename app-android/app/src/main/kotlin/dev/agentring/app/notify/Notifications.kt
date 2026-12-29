@@ -77,7 +77,7 @@ object Notifications {
         val me = Person.Builder().setName(context.getString(R.string.you)).build()
         val agent = agentPerson(agentName)
         val style = NotificationCompat.MessagingStyle(me)
-        unread.forEach { style.addMessage(it.text, it.createdAt, agent) }
+        unread.forEach { style.addMessage(dev.agentring.core.SharedContent.display(it.text), it.createdAt, agent) }
         if (sentReply != null) style.addMessage(sentReply, System.currentTimeMillis(), null as Person?)
 
         val n = NotificationCompat.Builder(context, CHANNEL_MESSAGES)

@@ -47,6 +47,7 @@ import dev.agentring.app.notify.Notifications
 import dev.agentring.core.Approval
 import dev.agentring.core.Message
 import dev.agentring.core.RelayException
+import dev.agentring.core.SharedContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -259,11 +260,14 @@ private fun messageTime(at: Long, now: Long = System.currentTimeMillis()): Strin
 @Composable
 private fun Bubble(m: Message, showRead: Boolean) {
     val mine = !m.fromAgent
+    val ctx = LocalContext.current
+    val shared = remember(m.text) { SharedContent.parse(m.text) }
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
     ) {
-        Surface(
+        shared.files.forEach { SharedFileRow(it) }
+        if (shared.text.isNotEmpty()) Surface(
             shape = RoundedCornerShape(
                 topStart = 18.dp, topEnd = 18.dp,
                 bottomStart = if (mine) 18.dp else 4.dp, bottomEnd = if (mine) 4.dp else 18.dp,
@@ -273,14 +277,21 @@ private fun Bubble(m: Message, showRead: Boolean) {
             border = if (mine) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.widthIn(max = 300.dp),
         ) {
-            Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
+            Text(shared.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
         }
         val time = messageTime(m.createdAt)
-        Text(
-            if (showRead) "$time · ${stringResource(R.string.read)}" else time,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (showRead) "$time · ${stringResource(R.string.read)}" else time,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            if (!mine && shared.text.isNotEmpty() && !Approval.isCard(m)) {
+                androidx.compose.material3.TextButton(
+                    onClick = { shareText(ctx, shared.text) }, modifier = Modifier.testTag("share_text"),
+                ) { Text(stringResource(R.string.share), style = MaterialTheme.typography.labelMedium) }
+            }
+        }
     }
 }

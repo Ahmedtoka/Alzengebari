@@ -19,6 +19,7 @@ from agentring.relay_client import RelayClient, RelayError  # noqa: E402
 from agentring.store import Store  # noqa: E402
 from agentring.sync import FatalSyncError, catch_up, run_ws  # noqa: E402
 
+from . import files  # noqa: E402
 from .agent import Agent  # noqa: E402
 from .approvals import CARD, Approvals  # noqa: E402
 from .phone import Phone  # noqa: E402
@@ -51,7 +52,7 @@ class Assistant:
     """Offers `call_me` only while the voice key is there."""
 
     def __init__(self, policy: Policy, runner: Runner, model: str | None):
-        self.agent, self.runner = Agent(policy, runner.approvals, model), runner
+        self.agent, self.runner = Agent(policy, runner.approvals, model, send=runner.send_file), runner
 
     async def run(self, text: str, resume: str | None) -> tuple[str, str | None]:
         phone = self.runner.phone
@@ -65,6 +66,7 @@ class Runner:
         self.approvals = Approvals(self.post, self.trusted)
         self.agent: Runs | None = None
         self.phone: Phone | None = None
+        self.inbox: Path | None = None
         self._one = asyncio.Lock()  # one request at a time, typed or spoken
         self.jobs: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.running: asyncio.Task[Any] | None = None
@@ -146,8 +148,41 @@ class Runner:
             self.store.set_state("session", "")
             await self.post("تمام، بدأنا من جديد.")
             return
-        await self.reply(await self.execute(m["text"], m["msg_id"]))
+        try:
+            text = await self.open_shared(m["text"])
+        except (RelayError, OSError, ValueError) as e:
+            log.warning("could not take a shared file: %s", type(e).__name__)
+            await self.post("ما قدرتش أستلم اللي شاركته. ابعته تاني.")
+            return
+        await self.reply(await self.execute(text, m["msg_id"]))
         self.store.set_state("running", "")
+
+    async def open_shared(self, text: str) -> str:
+        """Saves shared files, writes out voice notes, and marks it all as data."""
+        got, words, shared_text = files.parse(text)
+        parts = []
+        for file_id, name in got:
+            if self.inbox is None:
+                raise ValueError("no inbox")
+            data = await asyncio.to_thread(self.client.download_file, file_id)
+            p = await asyncio.to_thread(files.save, self.inbox, name, data)
+            parts.append(f"File: {p}")
+            if p.suffix.lower() in files.AUDIO:
+                key = self.phone.key() if self.phone else None
+                try:
+                    if not key:
+                        raise RuntimeError("no ElevenLabs key")
+                    parts.append("What is said in it: " + await asyncio.to_thread(files.transcribe, key, name, data))
+                except Exception as e:
+                    log.warning("could not transcribe: %s", e)
+                    parts.append("(This voice recording could not be written out. Tell the user.)")
+        return files.request(words, [*parts, *([shared_text] if shared_text else [])])
+
+    async def send_file(self, path: Path, note: str) -> None:
+        if path.stat().st_size > files.MAX_BYTES:
+            raise ValueError("larger than 25 MB")
+        up = await asyncio.to_thread(lambda: self.client.upload_file(path.name, path.read_bytes()))
+        await self.post(f"📎 {up['file_id']} {up['name']}\n{note.strip()[:1000]}".strip())
 
     async def reply(self, answer: str) -> str:
         last = ""
@@ -206,6 +241,8 @@ async def serve(cfg: dict[str, Any]) -> None:
     store = Store(HOME / "runner.db")
     with RelayClient(s.relay_url, s.api_key) as client:
         r = Runner(client, store)
+        r.inbox = Path(cfg["folders"][0]) / "Inbox"
+
         async def spoken(text: str) -> str:
             answer = await r.execute(text)
             store.set_state("running", "")

@@ -48,6 +48,9 @@ class RelayApi(
     )
 
     @Serializable
+    private data class FileBody(@SerialName("file_id") val fileId: String, val name: String)
+
+    @Serializable
     private data class CreateCallBody(val reason: String? = null)
 
     fun pair(req: PairRequest): PairResponse =
@@ -139,9 +142,37 @@ class RelayApi(
     private fun <T> body(serializer: KSerializer<T>, value: T): RequestBody =
         ProtocolJson.encodeToString(serializer, value).toRequestBody(JSON)
 
-    private fun <T> call(method: String, path: String, body: RequestBody?, out: KSerializer<T>?, auth: Boolean = true): T {
+    /** Hands the agent a file; the relay keeps it for a week. */
+    fun uploadFile(name: String, bytes: ByteArray): SharedContent.FileRef {
+        val f = call(
+            "POST", "/v1/files", bytes.toRequestBody("application/octet-stream".toMediaType()), FileBody.serializer(),
+            headers = mapOf("X-File-Name" to java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")),
+        )
+        return SharedContent.FileRef(f.fileId, f.name)
+    }
+
+    /** Writes the file to [to]; a failed download leaves nothing there. */
+    fun downloadFile(id: String, to: java.io.File) {
+        val req = Request.Builder().url("${baseUrl.trimEnd('/')}/v1/files/$id").header("User-Agent", userAgent)
+            .header("Authorization", "Bearer ${requireNotNull(deviceJwt) { "not paired" }}").build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw RelayException(res.code, "http_${res.code}", "HTTP ${res.code}")
+            to.parentFile?.mkdirs()
+            val part = java.io.File(to.parentFile, "${java.util.UUID.randomUUID()}.part")
+            try {
+                part.outputStream().use { out -> requireNotNull(res.body).byteStream().copyTo(out) }
+                if (!part.renameTo(to)) throw IOException("cannot store the file")
+            } finally {
+                part.delete()
+            }
+        }
+    }
+
+    private fun <T> call(method: String, path: String, body: RequestBody?, out: KSerializer<T>?, auth: Boolean = true,
+                         headers: Map<String, String> = emptyMap()): T {
         val rb = Request.Builder().url(baseUrl.trimEnd('/') + path).method(method, body).header("User-Agent", userAgent)
         if (auth) rb.header("Authorization", "Bearer ${requireNotNull(deviceJwt) { "not paired" }}")
+        headers.forEach { (k, v) -> rb.header(k, v) }
         http.newCall(rb.build()).execute().use { res ->
             val text = res.body?.string().orEmpty()
             if (!res.isSuccessful) {

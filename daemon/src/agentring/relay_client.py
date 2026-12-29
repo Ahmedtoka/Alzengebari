@@ -8,7 +8,7 @@ import re
 import ssl
 from functools import lru_cache
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -153,6 +153,22 @@ class RelayClient:
 
     def mark_read(self, msg_id: str) -> None:
         self._request("POST", f"/v1/messages/{msg_id}/read")
+
+    # files (passed between the phone and the agent; the relay keeps them for a week)
+    def upload_file(self, name: str, data: bytes) -> dict:
+        return self._request("POST", "/v1/files", content=data, timeout=120, headers={
+            "content-type": "application/octet-stream", "x-file-name": quote(name)})
+
+    def download_file(self, file_id: str) -> bytes:
+        if not re.fullmatch(r"file_[0-9A-HJKMNP-TV-Z]{26}", file_id):
+            raise RelayError(404, "not_found", "File not found")
+        try:
+            r = self._http.get(f"/v1/files/{file_id}", timeout=120)
+        except httpx.HTTPError as e:
+            raise RelayError(0, "unreachable", f"cannot reach relay at {self.relay_url}: {e}") from e
+        if r.status_code != 200:
+            raise RelayError(r.status_code, "not_found" if r.status_code == 404 else "error", "File not available")
+        return r.content
 
     # calls
     def create_call(
