@@ -254,7 +254,7 @@ describe("push payload", () => {
       project_info: { project_number: "123", project_id: "my-proj" },
       client: [
         {
-          client_info: { mobilesdk_app_id: "1:123:android:abc", android_client_info: { package_name: "dev.agentring.app" } },
+          client_info: { mobilesdk_app_id: "1:123:android:abc", android_client_info: { package_name: "com.arenahere.alzengebari" } },
           api_key: [{ current_key: "AIza" }],
         },
       ],

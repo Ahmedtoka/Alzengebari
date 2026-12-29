@@ -61,7 +61,7 @@ export interface LiveKitConfig {
   apiSecret: string;
 }
 
-export const ANDROID_PACKAGE = "dev.agentring.app";
+export const ANDROID_PACKAGE = "com.arenahere.alzengebari";
 export const IOS_BUNDLE_ID = "dev.agentring.app";
 
 function env(name: string, fallback?: string): string | undefined {
