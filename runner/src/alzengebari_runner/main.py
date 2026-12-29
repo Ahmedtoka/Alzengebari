@@ -21,6 +21,7 @@ from agentring.sync import FatalSyncError, catch_up, run_ws  # noqa: E402
 
 from .agent import Agent  # noqa: E402
 from .approvals import CARD, Approvals  # noqa: E402
+from .phone import Phone  # noqa: E402
 from .policy import Policy  # noqa: E402
 
 log = logging.getLogger("alzengebari")
@@ -46,11 +47,25 @@ def split(text: str) -> list[str]:
     return [*out, text] if text else out
 
 
+class Assistant:
+    """Offers `call_me` only while the voice key is there."""
+
+    def __init__(self, policy: Policy, runner: Runner, model: str | None):
+        self.agent, self.runner = Agent(policy, runner.approvals, model), runner
+
+    async def run(self, text: str, resume: str | None) -> tuple[str, str | None]:
+        phone = self.runner.phone
+        self.agent.ring = self.runner.ring if phone and phone.ready else None
+        return await self.agent.run(text, resume)
+
+
 class Runner:
     def __init__(self, client: RelayClient, store: Store):
         self.client, self.store = client, store
         self.approvals = Approvals(self.post, self.trusted)
         self.agent: Runs | None = None
+        self.phone: Phone | None = None
+        self._one = asyncio.Lock()  # one request at a time, typed or spoken
         self.jobs: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.running: asyncio.Task[Any] | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -84,14 +99,14 @@ class Runner:
         if ev.get("type") == "msg.new" and ev.get("from") == "user":
             self.take_new()
         elif ev.get("type") == "call.invite" and ev.get("direction") == "user_to_agent":
-            self._spawn(self._decline(ev["call_id"]))
+            if self.phone:
+                self._spawn(self.phone.answer(ev))
 
-    async def _decline(self, call_id: str) -> None:
-        try:
-            await asyncio.to_thread(self.client.decline_call, call_id)
-            await self.post("المكالمات الذكية لسه ما اتركّبتش. اكتبلي هنا وأنا أنفّذ.")
-        except RelayError as e:
-            log.warning("could not decline the call: %s", e)
+    def ring(self, reason: str) -> bool:
+        if not self.phone or self.phone.busy:
+            return False
+        self._spawn(self.phone.call(reason))
+        return True
 
     def take_new(self) -> None:
         """Marks messages as taken before running them, so a crash never repeats an action."""
@@ -131,10 +146,24 @@ class Runner:
             self.store.set_state("session", "")
             await self.post("تمام، بدأنا من جديد.")
             return
+        await self.reply(await self.execute(m["text"], m["msg_id"]))
+        self.store.set_state("running", "")
+
+    async def reply(self, answer: str) -> str:
+        last = ""
+        for part in split(answer):
+            last = await self.post(part)
+        return last
+
+    async def execute(self, text: str, tag: str = "call") -> str:
+        async with self._one:
+            return await self._execute(text, tag)
+
+    async def _execute(self, text: str, tag: str) -> str:
         assert self.agent
-        self.store.set_state("running", m["msg_id"])
+        self.store.set_state("running", tag)
         slow = asyncio.create_task(self._still_working())
-        self.running = asyncio.create_task(self.agent.run(m["text"], self.store.get_state("session") or None))
+        self.running = asyncio.create_task(self.agent.run(text, self.store.get_state("session") or None))
         try:
             answer, session = await self.running
             self.store.set_state("session", session or "")
@@ -149,9 +178,7 @@ class Runner:
             answer = f"حصلت مشكلة وما كملتش الطلب ({type(e).__name__}). جرّب تاني."
         finally:
             slow.cancel()
-        for part in split(answer):
-            await self.post(part)
-        self.store.set_state("running", "")
+        return answer
 
     async def work(self) -> None:
         while True:
@@ -174,12 +201,18 @@ class Runner:
         self.take_new()
 
 
-async def serve(roots: list[Path], model: str | None) -> None:
+async def serve(cfg: dict[str, Any]) -> None:
     s = load_settings()
     store = Store(HOME / "runner.db")
     with RelayClient(s.relay_url, s.api_key) as client:
         r = Runner(client, store)
-        r.agent = Agent(Policy(roots), r.approvals, model)
+        async def spoken(text: str) -> str:
+            answer = await r.execute(text)
+            store.set_state("running", "")
+            return answer
+        r.phone = Phone(client, r.reply, spoken, voice=cfg.get("elevenlabs_voice_id"), state_file=HOME / "elevenlabs.json",
+                        key_file=Path(cfg.get("elevenlabs_key_file") or HOME / "elevenlabs.txt"))
+        r.agent = Assistant(Policy([Path(f) for f in cfg["folders"]]), r, cfg.get("model"))
         while True:
             try:
                 await r.start()
@@ -206,7 +239,7 @@ def main() -> None:
     cfg = tomllib.loads((HOME / "runner.toml").read_text(encoding="utf-8"))
     os.environ.pop("AGENTRING_API_KEY", None)  # never inherited by commands Claude runs
     try:
-        asyncio.run(serve([Path(f) for f in cfg["folders"]], cfg.get("model")))
+        asyncio.run(serve(cfg))
     except (FatalSyncError, RelayError) as e:
         log.error("stopped: %s", e)
         sys.exit(1)

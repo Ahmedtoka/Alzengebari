@@ -1,6 +1,8 @@
 import asyncio
 import subprocess
 import sys
+import time
+from types import SimpleNamespace
 
 import pytest
 from agentring.store import Store
@@ -8,7 +10,8 @@ from agentring.store import Store
 from alzengebari_runner.agent import Agent
 from alzengebari_runner.approvals import CARD, NO, YES, Approvals
 from alzengebari_runner.main import Runner, split
-from alzengebari_runner.policy import MAX_DETAIL, Policy
+from alzengebari_runner.phone import Phone
+from alzengebari_runner.policy import CALL_ME, MAX_DETAIL, Policy
 
 
 @pytest.fixture
@@ -76,6 +79,7 @@ def test_risky_asks_and_unknown_is_denied(policy, root):
     assert kind(policy, "Write", file_path=str(root / ".git/hooks/pre-commit"), content="x") == "ask"
     assert kind(policy, "Agent") == "deny"
     assert kind(policy, "mcp__x__send") == "deny"
+    assert kind(policy, CALL_ME, reason="x") == "allow"
 
 
 def test_only_fully_visible_commands_can_be_approved(policy):
@@ -263,17 +267,66 @@ def test_tool_gate(policy, root):
     asyncio.run(go())
 
 
-def test_call_is_declined_with_a_message():
+def test_call_is_declined_without_a_key(tmp_path):
     async def go():
         r, relay, store, say = make()
         relay.declined = []
         relay.decline_call = relay.declined.append
-        r.on_event({"type": "call.invite", "direction": "user_to_agent", "call_id": "c1"})
+        late = {"expires_at": (time.time() + 30) * 1000}
+        r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "none.txt", state_file=tmp_path / "s.json")
+        assert not r.phone.ready
+        r.on_event({"type": "call.invite", "direction": "user_to_agent", "call_id": "c0", "expires_at": 1})
+        r.on_event({"type": "call.invite", "direction": "user_to_agent", "call_id": "c1", **late})
         await until(lambda: relay.sent)
         assert relay.declined == ["c1"]
         r.on_event({"type": "call.invite", "direction": "agent_to_user", "call_id": "c2"})
         await asyncio.sleep(0.02)
         assert relay.declined == ["c1"]
+    asyncio.run(go())
+
+
+def test_ring_and_missed_call(tmp_path):
+    async def go():
+        r, relay, store, say = make()
+        (tmp_path / "k.txt").write_text("\ufeffkey\n", encoding="utf-8")
+        assert not r.ring("x")  # calls not set up
+        p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k.txt", state_file=tmp_path / "s.json")
+        assert p.key() == "key"
+        gate = asyncio.Event()
+
+        class Voice:
+            async def run(self, info, join, relay):
+                await gate.wait()
+                return SimpleNamespace(answered=False, end_reason="no_answer", duration_s=0)
+        p._voice_agent = Voice
+        relay.create_call = lambda reason: {"call": {"call_id": "c1"}, "join": {}}
+        assert r.ring("الاجتماع")
+        await until(lambda: p.busy)
+        assert not r.ring("again")
+        gate.set()
+        await until(lambda: relay.sent)
+        assert "الاجتماع" in relay.sent[0] and not p.busy
+    asyncio.run(go())
+
+
+def test_spoken_work_waits_its_turn_and_reports_back(tmp_path):
+    async def go():
+        order = []
+
+        async def fn(t):
+            order.append(f"start {t}")
+            await asyncio.sleep(0.02)
+            order.append(f"end {t}")
+            return f"done {t}"
+        r, relay, store, say = make(fn)
+        p = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        w = asyncio.create_task(r.work())
+        say("typed")
+        await until(lambda: order)
+        assert (await p._run_task("spoken")).startswith("Started")
+        await until(lambda: len(relay.sent) == 2)
+        assert order == ["start typed", "end typed", "start spoken", "end spoken"] and relay.sent[1] == "done spoken"
+        w.cancel()
     asyncio.run(go())
 
 

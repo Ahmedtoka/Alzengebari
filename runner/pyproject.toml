@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Runs the user's phone requests with Claude on their own PC, asking before risky steps"
 license = "Apache-2.0"
 requires-python = ">=3.11"
-dependencies = ["agentring", "claude-agent-sdk>=0.2.205,<0.3"]
+dependencies = ["agentring[voice]", "claude-agent-sdk>=0.2.205,<0.3"]
 
 [project.scripts]
 alzengebari-runner = "alzengebari_runner.main:main"

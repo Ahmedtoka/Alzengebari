@@ -29,6 +29,20 @@ folders = ["C:/path/to/work"]   # the first one is where it starts
 `start.ps1`, `status.ps1` and `stop.ps1` control it. `autostart.ps1` starts it when
 you sign in to Windows, and `autostart.ps1 -Remove` undoes that. Restart it after changing the folders. The log lists tool names, not contents.
 
+### Calls
+
+Put an ElevenLabs API key in `~/.alzengebari/elevenlabs.txt`, or name another file in
+`runner.toml`. It is read at the start of each call, so no restart is needed.
+
+```toml
+elevenlabs_key_file = "C:/path/to/elevenlabs.txt"
+elevenlabs_voice_id = "..."   # optional, from the ElevenLabs voice library
+```
+
+The key needs access to ElevenLabs Agents. The first call creates a private agent named
+"Alzengebari phone" and its tool in that account. Work asked for by voice follows the same
+rules as a message, and approval is still a tap in the app, never a spoken yes.
+
 From the phone, `وقف` stops the current request and `ابدأ من جديد` starts a new conversation.
 
 Tests: `uv run pytest`

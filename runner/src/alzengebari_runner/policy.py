@@ -20,6 +20,7 @@ SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*
                 "id_ed25519*", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials*", ".credentials*",
                 "auth.json", "google-services.json", "*service-account*.json", "*firebase-adminsdk*.json",
                 "wp-config.php", "api_key"]
+CALL_ME = "mcp__phone__call_me"
 MAX_DETAIL = 3300  # an approval must show the whole action in one message
 
 
@@ -63,7 +64,7 @@ class Policy:
             return self._search(tool, args)
         if tool in ("Read", "Write", "Edit"):
             return self._file(tool, args)
-        if tool == "WebSearch":
+        if tool in ("WebSearch", CALL_ME):  # ringing the user themself is what the app is for
             return Decision("allow")
         if tool == "WebFetch":
             return self._ask("يفتح صفحة على الإنترنت", str(args.get("url", "")))
