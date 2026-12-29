@@ -102,6 +102,9 @@ class Agent:
     async def _seen(self, data: Any, tool_use_id: str | None, ctx: Any) -> dict[str, Any]:
         if data["tool_name"] == "WebSearch":
             self.policy.know(json.dumps(data.get("tool_response"), ensure_ascii=False, default=str))
+        if data["tool_name"] in ("WebSearch", "WebFetch", "mcp__phone__search_log") or (
+                data["tool_name"] == "Read" and "Inbox" in Path(str(data["tool_input"].get("file_path", ""))).parts):
+            self.policy.outside = True
         return {}
 
     def _memory(self) -> str:

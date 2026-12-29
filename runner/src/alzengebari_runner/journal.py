@@ -124,6 +124,10 @@ class Journal:
             out.append({**dict(r), "late": now - r["due"] > LATE_S})
         return out
 
+    def put_back(self, rid: int) -> None:
+        """A one-time reminder that could not be delivered stays waiting."""
+        self.db.execute("UPDATE reminders SET state = 'waiting' WHERE id = ? AND repeat = ''", (rid,))
+
     # work waiting for the laptop
     def add_task(self, text: str) -> int:
         cur = self.db.execute("INSERT INTO tasks (created, text) VALUES (?, ?)", (int(time.time() * 1000), clean(text)))

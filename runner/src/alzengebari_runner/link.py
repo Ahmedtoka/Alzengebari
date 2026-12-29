@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -18,6 +19,7 @@ from typing import Any, Protocol
 
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import ServerConnection, serve
+from websockets.exceptions import ConnectionClosed
 
 log = logging.getLogger("alzengebari.link")
 MAX_FRAME = 40 * 1024 * 1024
@@ -32,6 +34,7 @@ class Host(Protocol):
     async def ask(self, title: str, detail: str) -> bool: ...
     async def take_file(self, name: str, data: bytes, note: str) -> None: ...
     def note(self, kind: str, title: str, detail: str) -> None: ...
+    def read_outside(self) -> None: ...
 
 
 class LaptopLine:
@@ -44,7 +47,6 @@ class LaptopLine:
         self.ws: ServerConnection | None = None
         self.folders: list[str] = []
         self._waiting: dict[str, asyncio.Future[str]] = {}
-        self._tasks: set[asyncio.Task[Any]] = set()
 
     @property
     def online(self) -> bool:
@@ -64,6 +66,7 @@ class LaptopLine:
         if self.ws:  # the newest connection is the live one: the old may be a dead socket
             await self.ws.close()
         self.ws = ws
+        replies: set[asyncio.Task[Any]] = set()
         try:
             async for raw in ws:
                 m = json.loads(raw)
@@ -72,14 +75,18 @@ class LaptopLine:
                     self.folders = [str(f)[:200] for f in m.get("folders", [])][:50]
                     self.changed(True)
                 elif t == "done" and (f := self._waiting.get(m.get("id"))) and not f.done():
+                    if m.get("outside"):
+                        self.host.read_outside()
                     f.set_result(str(m["answer"]))
                 elif t == "note":
                     self.host.note(str(m["kind"])[:20], str(m["title"]), str(m.get("detail", "")))
                 elif t in ("ask", "file"):
                     task = asyncio.create_task(self._reply(ws, m))
-                    self._tasks.add(task)
-                    task.add_done_callback(self._tasks.discard)
+                    replies.add(task)
+                    task.add_done_callback(replies.discard)
         finally:
+            for task in replies:  # its open card can approve nothing any more
+                task.cancel()
             if self.ws is ws:
                 self.ws = None
                 for f in self._waiting.values():
@@ -97,7 +104,10 @@ class LaptopLine:
         except Exception as e:
             log.warning("%s for the laptop failed: %s", m["type"], type(e).__name__)
             ok = False
-        await ws.send(json.dumps({"type": "answer", "id": m["id"], "ok": ok}))
+        try:
+            await ws.send(json.dumps({"type": "answer", "id": m["id"], "ok": ok}))
+        except ConnectionClosed:
+            log.warning("the laptop left before its answer")
 
     async def run(self, text: str) -> str:
         """Runs a request on the laptop. Raises Offline when it is away or leaves midway."""
@@ -110,9 +120,10 @@ class LaptopLine:
                 await ws.send(json.dumps({"type": "run", "id": rid, "text": text}))
                 return await fut
             except asyncio.CancelledError:
-                await ws.send(json.dumps({"type": "stop", "id": rid}))
+                with contextlib.suppress(ConnectionClosed, OSError):
+                    await ws.send(json.dumps({"type": "stop", "id": rid}))
                 raise
-        except OSError as e:
+        except (OSError, ConnectionClosed) as e:
             raise Offline from e
         finally:
             self._waiting.pop(rid, None)
@@ -121,8 +132,9 @@ class LaptopLine:
 class Laptop:
     """The laptop's end."""
 
-    def __init__(self, url: str, token: str, folders: list[str], execute: Callable[[str], Awaitable[str]]):
-        self.url, self.token, self.folders, self.execute = url, token, folders, execute
+    def __init__(self, url: str, token: str, folders: list[str], execute: Callable[[str], Awaitable[str]],
+                 outside: Callable[[], bool] = lambda: False):
+        self.url, self.token, self.folders, self.execute, self.outside = url, token, folders, execute, outside
         self.ws: Any = None
         self._waiting: dict[str, asyncio.Future[bool]] = {}
         self._jobs: dict[str, asyncio.Task[Any]] = {}
@@ -135,7 +147,7 @@ class Laptop:
         try:
             await self.ws.send(json.dumps({**m, "id": rid}))
             return await fut
-        except OSError:
+        except (OSError, ConnectionClosed):
             return False
         finally:
             self._waiting.pop(rid, None)
@@ -160,7 +172,7 @@ class Laptop:
             log.exception("work failed")
             answer = f"حصلت مشكلة على اللاب توب وما كملتش ({type(e).__name__})."
         try:
-            await ws.send(json.dumps({"type": "done", "id": rid, "answer": answer}))
+            await ws.send(json.dumps({"type": "done", "id": rid, "answer": answer, "outside": self.outside()}))
         except Exception:
             log.warning("the answer could not be sent")
 

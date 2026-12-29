@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -80,7 +81,7 @@ class Runner:
         self.journal = journal or Journal(":memory:")
         self.line: LaptopLine | None = None
         self.panel: Panel | None = None
-        self.know: Callable[[str], None] = lambda text: None
+        self.policy: Policy | None = None
         self.laptop_jobs: set[asyncio.Task[Any]] = set()
         self.approvals = Approvals(self.post, self.trusted)
         self.agent: Runs | None = None
@@ -118,6 +119,26 @@ class Runner:
 
     def note(self, kind: str, title: str, detail: str) -> None:
         self.journal.add(kind, f"اللاب توب: {title}", detail)
+
+    def read_outside(self) -> None:
+        """Remembered with the conversation, also across restarts."""
+        if self.policy:
+            self.policy.outside = True
+        self.store.set_state("outside", "1")
+
+    def new_session(self) -> None:
+        self.store.set_state("session", "")
+        self.store.set_state("outside", "")
+        if self.policy:
+            self.policy.outside = False
+
+    def queue(self, m: dict[str, Any]) -> None:
+        self.jobs.put_nowait(m)
+        self._save_queue()
+
+    def _save_queue(self) -> None:
+        """Only to tell the user what was lost if we stop; it is never run from here."""
+        self.journal.set("queued", json.dumps([j["text"][:200] for j in self.jobs._queue], ensure_ascii=False))  # type: ignore[attr-defined]
 
     async def take_file(self, name: str, data: bytes, note: str) -> None:
         up = await asyncio.to_thread(self.client.upload_file, name, data)
@@ -168,7 +189,7 @@ class Runner:
         if kind != "ask":
             j.add("panel", f"من الداش بورد: {kind}", str(c.get("text") or c.get("value") or c.get("target") or ""))
         if kind == "ask":
-            self.jobs.put_nowait({"text": str(c["text"])[:4000], "panel": True})
+            self.queue({"text": str(c["text"])[:4000], "panel": True})
         elif kind == "stop":
             self._spawn(self._stop_all())
         elif kind == "call":
@@ -204,7 +225,11 @@ class Runner:
         while True:
             try:
                 for r in self.journal.take_due():
-                    await self._due(r)
+                    try:
+                        await self._due(r)
+                    except RelayError:
+                        log.warning("could not deliver a reminder; it will be tried again")
+                        self.journal.put_back(r["id"])
                 await self._daily()
             except Exception:
                 log.exception("the clock missed something")
@@ -215,7 +240,7 @@ class Runner:
         if r["late"]:
             await self.post(f"⏰ فات ميعاده وأنا مش شغال: {r['text']}")
         elif r["how"] == "task":
-            self.jobs.put_nowait({"text": r["text"], "panel": True})
+            self.queue({"text": r["text"], "panel": True, "auto": True})
         elif r["how"] == "call" and self.phone and self.phone.ready and self.ring(r["text"]):
             pass
         else:
@@ -230,7 +255,14 @@ class Runner:
         if not (day := self.journal.day(now)):
             return
         async with self._one:
-            answer, _ = await self.agent.run(REPORT + day[-20000:], None)
+            before = self.policy.outside if self.policy else False
+            if self.policy:
+                self.policy.outside = True  # the day's log holds other people's words too
+            try:
+                answer, _ = await self.agent.run(REPORT + day[-20000:], None)
+            finally:
+                if self.policy:
+                    self.policy.outside = before
         self.journal.add("report", f"تقرير {today}", answer)
         await self.reply(f"📋 تقرير النهارده\n{answer}")
 
@@ -262,7 +294,7 @@ class Runner:
             elif text in STOP:
                 self._spawn(self._stop(m))
             else:
-                self.jobs.put_nowait(m)
+                self.queue(m)
 
     async def _answer(self, m: dict[str, Any]) -> None:
         if not await self.approvals.answer(m) and m.get("reply_to") not in self.approvals._early:
@@ -276,11 +308,16 @@ class Runner:
     async def _stop_all(self) -> None:
         while not self.jobs.empty():
             self.jobs.get_nowait()
+        self._save_queue()
         for t in list(self.laptop_jobs):
             t.cancel()
+        if waiting := self.journal.tasks():
+            for w in waiting:
+                self.journal.set_task(w["id"], "cancelled")
+            await self.post(f"لغيت الشغل اللي كان مستني اللاب توب ({len(waiting)}).")
         if self.laptop_jobs:
             await self.post("وقفت الشغل اللي على اللاب توب.")
-        elif not self.running or self.running.done():
+        elif not waiting and (not self.running or self.running.done()):
             await self.post("مفيش حاجة شغالة دلوقتي.")
         if self.running and not self.running.done():
             self.running.cancel()
@@ -294,8 +331,10 @@ class Runner:
         if not from_panel and not await self.trusted(m["msg_id"]):
             log.warning("ignored a message from a phone that is not paired")
             return
-        self.journal.add("you", "رسالة من الداش بورد" if from_panel else "رسالة منك", m["text"])
-        self.know(m["text"])
+        auto = m.get("auto") is True  # work set for this time, not words the user just wrote
+        self.journal.add("you", "شغل في ميعاده" if auto else "رسالة من الداش بورد" if from_panel else "رسالة منك", m["text"])
+        if self.policy and not auto:
+            self.policy.know(files.parse(m["text"])[1])  # only their own words, not what they passed on
         if self.panel and m["text"].strip() in PANEL:
             await self.post(f"الداش بورد: اللينك ده بيشتغل مرة واحدة ولمدة 10 دقايق.\n{self.panel.link()}")
             return
@@ -303,7 +342,7 @@ class Runner:
             await self.post("أنا متوقف مؤقتًا من الداش بورد، فما نفذتش الطلب.")
             return
         if m["text"].strip() in RESET:
-            self.store.set_state("session", "")
+            self.new_session()
             await self.post("تمام، بدأنا من جديد.")
             return
         try:
@@ -335,6 +374,8 @@ class Runner:
                 except Exception as e:
                     log.warning("could not transcribe: %s", e)
                     parts.append("(This voice recording could not be written out. Tell the user.)")
+        if got or shared_text:
+            self.read_outside()
         return files.request(words, [*parts, *([shared_text] if shared_text else [])])
 
     async def send_file(self, path: Path, note: str) -> None:
@@ -370,16 +411,19 @@ class Runner:
             answer = "وقفت. اللي اتعمل قبل ما توقفني فضل زي ما هو."
         except Exception as e:
             log.exception("request failed")
-            self.store.set_state("session", "")
+            self.new_session()
             answer = f"حصلت مشكلة وما كملتش الطلب ({type(e).__name__}). جرّب تاني."
         finally:
             slow.cancel()
+            if self.policy and self.policy.outside:
+                self.read_outside()
         self.journal.add("answer", "رد الزنجباري", answer)
         return answer
 
     async def work(self) -> None:
         while True:
             m = await self.jobs.get()
+            self._save_queue()
             try:
                 await self.handle(m)
             except RelayError as e:
@@ -395,6 +439,12 @@ class Runner:
         if self.store.get_state("running"):
             self.store.set_state("running", "")
             await self.post("الجهاز أو البرنامج وقف وأنا شغال على آخر طلب، فما كملتوش. ابعته تاني لو لسه عايزه.")
+        for t in self.journal.tasks("running"):  # we stopped while the laptop worked: say so, never run it twice
+            self.journal.set_task(t["id"], "stopped")
+            await self.post(f"وقفت والشغل ده كان ماشي على اللاب توب، فمش عارف كمل ولا لأ: {t['text'][:300]}")
+        if lost := json.loads(self.journal.get("queued") or "[]"):
+            self.journal.set("queued", "[]")
+            await self.post("وقفت قبل ما أبدأ في دول. ابعتهم تاني لو لسه عايزهم:\n" + "\n".join(f"- {x}" for x in lost))
         self.take_new()
 
 
@@ -426,7 +476,7 @@ async def serve(cfg: dict[str, Any]) -> None:
         r.phone = Phone(client, r.reply, spoken, about=about, note=journal.add, voice=cfg.get("elevenlabs_voice_id"), state_file=HOME / "elevenlabs.json",
                         key_file=Path(cfg.get("elevenlabs_key_file") or HOME / "elevenlabs.txt"))
         policy = Policy([Path(f) for f in cfg["folders"]], [t for t in TOOLS if t != "Bash"] if server else TOOLS)
-        r.know = policy.know
+        r.policy, policy.outside = policy, bool(store.get_state("outside"))
         r.agent = Assistant(policy, r, cfg.get("model"), "on a server that is always on" if server else "on their own Windows PC")
         while True:
             try:
@@ -454,11 +504,16 @@ async def serve_laptop(cfg: dict[str, Any]) -> None:
 
     async def execute(text: str) -> str:
         async with one:
-            answer, session = await agent.run(text, state.get_state("session") or None)
-            state.set_state("session", session or "")
+            policy.outside = bool(state.get_state("outside"))
+            try:
+                answer, session = await agent.run(text, state.get_state("session") or None)
+                state.set_state("session", session or "")
+            finally:
+                state.set_state("outside", "1" if policy.outside else "")
             return answer
-    line = Laptop(cfg["link_url"], Path(cfg["laptop_token_file"]).read_text().strip(), cfg["folders"], execute)
-    agent = Agent(Policy([Path(f) for f in cfg["folders"]]), line, cfg.get("model"), send=line.send_file, note=line.note)
+    line = Laptop(cfg["link_url"], Path(cfg["laptop_token_file"]).read_text().strip(), cfg["folders"], execute, lambda: policy.outside)
+    policy = Policy([Path(f) for f in cfg["folders"]])
+    agent = Agent(policy, line, cfg.get("model"), send=line.send_file, note=line.note)
     await line.stay()
 
 

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from .mind import MIND
+from .mind import LAPTOP, MIND
 
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "WebSearch", "WebFetch"]
 
@@ -44,6 +44,8 @@ class Policy:
     def __init__(self, roots: list[Path], tools: list[str] = TOOLS):
         self.tools = tools
         self.known_urls: set[str] = set()
+        # This conversation has read words that are not the user's: work it starts elsewhere or later needs a tap.
+        self.outside = False
         if not roots:
             raise ValueError("at least one folder is needed")
         self.roots = [r.resolve(strict=True) for r in roots]
@@ -78,7 +80,7 @@ class Policy:
 
     def decide(self, tool: str, args: dict[str, Any]) -> Decision:
         if tool in MIND:
-            return Decision("allow")
+            return self._mind(tool.removeprefix("mcp__phone__"), args) if self.outside else Decision("allow")
         if tool in TOOLS and tool not in self.tools:
             return Decision("deny", detail=f"{tool} is not available here")
         if tool in ("Glob", "Grep"):
@@ -96,6 +98,16 @@ class Policy:
         if tool == SEND_FILE:  # to the user's own phone; same limits as reading it
             return self._file("Read", args)
         return Decision("deny", detail=f"{tool} is not allowed")
+
+    def _mind(self, name: str, args: dict[str, Any]) -> Decision:
+        """What would outlive a conversation that a web page or a shared file could have steered."""
+        if name == LAPTOP:
+            return self._ask("يبدأ شغل على اللاب توب", str(args.get("request", "")))
+        if name == "remind" and args.get("how") == "task":
+            return self._ask("يحدد شغل يتعمل لوحده في ميعاد", f"{args.get('at', '')} {args.get('repeat', '')}\n{args.get('text', '')}")
+        if name == "remember":
+            return self._ask("يحفظ معلومة في الذاكرة", str(args.get("fact", "")))
+        return Decision("allow")
 
     def _search(self, tool: str, args: dict[str, Any]) -> Decision:
         if args.get("path") and self._inside(args["path"]) is None:
