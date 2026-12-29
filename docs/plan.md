@@ -58,4 +58,5 @@ them through the relay's API and stores only what it adds.
 - An approved shell command is not sandboxed.
 - WhatsApp's official API bars general-purpose assistants as the main function, except in
   listed countries, and Egypt is not listed. Unofficial libraries risk a banned number.
-- The voice has not been tested on Egyptian Arabic in this project yet.
+- ElevenLabs worked on a first real call in Egyptian Arabic (67 s). Work asked for by voice
+  has not been tried on a real call yet.
