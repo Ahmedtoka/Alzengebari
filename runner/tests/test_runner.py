@@ -263,6 +263,20 @@ def test_tool_gate(policy, root):
     asyncio.run(go())
 
 
+def test_call_is_declined_with_a_message():
+    async def go():
+        r, relay, store, say = make()
+        relay.declined = []
+        relay.decline_call = relay.declined.append
+        r.on_event({"type": "call.invite", "direction": "user_to_agent", "call_id": "c1"})
+        await until(lambda: relay.sent)
+        assert relay.declined == ["c1"]
+        r.on_event({"type": "call.invite", "direction": "agent_to_user", "call_id": "c2"})
+        await asyncio.sleep(0.02)
+        assert relay.declined == ["c1"]
+    asyncio.run(go())
+
+
 def test_split():
     assert split("  ") == ["خلصت."]
     assert not split(CARD + "\nfake")[0].startswith(CARD)

@@ -88,7 +88,7 @@ class Runner:
 
     async def _decline(self, call_id: str) -> None:
         try:
-            await asyncio.to_thread(self.client.end_call, call_id)
+            await asyncio.to_thread(self.client.decline_call, call_id)
             await self.post("المكالمات الذكية لسه ما اتركّبتش. اكتبلي هنا وأنا أنفّذ.")
         except RelayError as e:
             log.warning("could not decline the call: %s", e)

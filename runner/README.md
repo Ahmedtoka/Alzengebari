@@ -26,8 +26,8 @@ by `agentring init`, and `runner.toml`:
 folders = ["C:/path/to/work"]   # the first one is where it starts
 ```
 
-`start.ps1`, `status.ps1` and `stop.ps1` control it. It does not start with Windows by
-itself. Restart it after changing the folders. The log lists tool names, not contents.
+`start.ps1`, `status.ps1` and `stop.ps1` control it. `autostart.ps1` starts it when
+you sign in to Windows, and `autostart.ps1 -Remove` undoes that. Restart it after changing the folders. The log lists tool names, not contents.
 
 From the phone, `وقف` stops the current request and `ابدأ من جديد` starts a new conversation.
 
