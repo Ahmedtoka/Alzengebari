@@ -35,27 +35,21 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.agentring.app"
+        applicationId = "com.arenahere.alzengebari"
         minSdk = 26
         targetSdk = 36
         // Release builds pass both: -PversionName=0.2.0 -PversionCode=20099 (see docs/release.md).
         versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
-        versionName = providers.gradleProperty("versionName").orNull ?: "0.2.0-dev"
+        versionName = providers.gradleProperty("versionName").orNull ?: "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Hosted agentring (docs/cloud.md), offered in the setup tutorial; -PagentringCloudUrl= (empty) hides it.
-        val cloudUrl = providers.gradleProperty("agentringCloudUrl").orNull ?: "https://agentring.io"
+        val cloudUrl = providers.gradleProperty("agentringCloudUrl").orNull ?: ""
         require(cloudUrl.isEmpty() || cloudUrl.startsWith("https://")) { "agentringCloudUrl must be https://" }
         buildConfigField("String", "CLOUD_URL", "\"$cloudUrl\"")
     }
 
     signingConfigs {
-        // Committed, well-known debug key so every CI build installs over the previous one.
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
+        // Debug builds use this computer's own Android debug key; none is committed.
         if (releaseKeystore != null) {
             create("release") {
                 storeFile = file(releaseKeystore)

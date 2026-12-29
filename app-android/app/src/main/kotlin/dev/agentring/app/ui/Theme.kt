@@ -12,23 +12,24 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Same palette as the agentring.io website (warm neutrals + coral accent), so the app and the
-// site read as one product. Dynamic color is off on purpose: the brand stays recognisable.
+// Alzengebari palette: deep sea green with a clove-gold accent. Dynamic color is off on purpose: the brand stays recognisable.
 private val Light = lightColorScheme(
-    primary = Color(0xFFC2410C),
+    primary = Color(0xFF0B5D57),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE8DB),
-    onPrimaryContainer = Color(0xFF7A2A06),
+    primaryContainer = Color(0xFFD5EEEA),
+    onPrimaryContainer = Color(0xFF053B37),
     secondary = Color(0xFF4A4C55),
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFEFEDE6),
     onSecondaryContainer = Color(0xFF15161A),
-    tertiary = Color(0xFF1D5FD6),
+    tertiary = Color(0xFF8A5A00),
     background = Color(0xFFF7F6F2),
     onBackground = Color(0xFF15161A),
     surface = Color(0xFFF7F6F2),
@@ -49,15 +50,15 @@ private val Light = lightColorScheme(
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFFFF8A4C),
-    onPrimary = Color(0xFF2A0E00),
-    primaryContainer = Color(0xFF3A1A0A),
-    onPrimaryContainer = Color(0xFFFFD3BA),
+    primary = Color(0xFF6FD3C7),
+    onPrimary = Color(0xFF00302C),
+    primaryContainer = Color(0xFF0B403B),
+    onPrimaryContainer = Color(0xFFBDEEE7),
     secondary = Color(0xFFB4B6BD),
     onSecondary = Color(0xFF15161A),
     secondaryContainer = Color(0xFF22262C),
     onSecondaryContainer = Color(0xFFECEBE6),
-    tertiary = Color(0xFF7FB0FF),
+    tertiary = Color(0xFFF0BE62),
     background = Color(0xFF0E1013),
     onBackground = Color(0xFFECEBE6),
     surface = Color(0xFF0E1013),
@@ -112,7 +113,10 @@ val MonoStyle = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.
 @Composable
 fun AgentringTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
-    CompositionLocalProvider(LocalStatusColors provides if (dark) DarkStatus else LightStatus) {
+    CompositionLocalProvider(LocalStatusColors provides if (dark) DarkStatus else LightStatus,
+        // The app speaks Arabic only, so it is right-to-left whatever the phone's language.
+        LocalLayoutDirection provides LayoutDirection.Rtl,
+    ) {
         MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, shapes = AppShapes, content = content)
     }
 }

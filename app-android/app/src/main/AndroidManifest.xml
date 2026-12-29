@@ -50,7 +50,7 @@
             android:exported="false"
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"
-            android:taskAffinity="dev.agentring.app.call"
+            android:taskAffinity="com.arenahere.alzengebari.call"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:screenOrientation="portrait" />

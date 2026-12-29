@@ -14,12 +14,12 @@ Time: ~5 minutes. Cost: free (FCM has no usage charges).
 ## 1. Create the project
 
 1. Open <https://console.firebase.google.com> and click **Create a project**.
-2. Name it (e.g. `agentring`). Google Analytics is not needed — turn it off.
+2. Name it (e.g. `alzengebari`). Google Analytics is not needed — turn it off.
 
 ## 2. Register the Android app
 
 1. In the project overview click the **Android** icon (*Add app → Android*).
-2. **Android package name:** `dev.agentring.app` — exactly this.
+2. **Android package name:** `com.arenahere.alzengebari` — exactly this.
 3. App nickname: anything. **Leave the SHA-1 empty.**
 4. Click **Register app**, then **Download google-services.json**.
 5. Skip the remaining "Add Firebase SDK" steps (the app already contains it).
