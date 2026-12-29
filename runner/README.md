@@ -1,13 +1,14 @@
 # Runner
 
-Runs on the user's PC. It takes the messages sent from the phone, gives them to Claude one
-at a time, and sends the answer back.
+Takes the messages sent from the phone, gives them to Claude one at a time, and sends the
+answer back. It runs on the user's PC, or on a server that is always on with the PC as its laptop.
 
 | Step Claude wants | What happens |
 |---|---|
 | Read, search, create or edit a file in an allowed folder | Runs |
 | Web search | Runs |
-| Any shell command, opening a web page, replacing a whole file, writing in a hidden folder | Waits for the approve button |
+| Any shell command, opening a web page the user did not send and no search returned, replacing a whole file, writing in a hidden folder | Waits for the approve button |
+| Remembering, reminders, handing work to the laptop | Runs; in a conversation that read web pages or shared content, saving a fact, timed work and laptop work wait for the approve button |
 | Files outside the allowed folders, secret files, any other tool | Refused |
 
 - An approval card shows the whole action. If it is too long to show, or has hidden
@@ -44,5 +45,18 @@ The key needs access to ElevenLabs Agents. The first call creates a private agen
 rules as a message, and approval is still a tap in the app, never a spoken yes.
 
 From the phone, `وقف` stops the current request and `ابدأ من جديد` starts a new conversation.
+
+### Memory and dashboard
+
+`journal.db` holds the log, facts, reminders and settings; keys are cut out before writing. With
+`panel_url` set it is copied to the [dashboard](../dashboard/README.md), signed with `panel.key`.
+
+### Always on
+
+`move_to_server.py` moves the assistant to the server's `assistant` service (see
+`deploy/docker-compose.yml`) and turns this PC into its laptop. It needs a token from
+`claude setup-token`. The laptop dials out to `wss://DOMAIN/laptop` with its own token and keeps
+its own folders and rules. Work sent while it is off starts when it is back, and never twice.
+Only one assistant may run at a time.
 
 Tests: `uv run pytest`
