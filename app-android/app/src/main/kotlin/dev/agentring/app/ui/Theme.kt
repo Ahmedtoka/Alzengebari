@@ -14,35 +14,39 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import dev.agentring.app.R
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Alzengebari palette: deep sea green with a clove-gold accent. Dynamic color is off on purpose: the brand stays recognisable.
+// Alzengebari palette: deep sea green, dhow brass and coral stone. Dynamic color is off on purpose: the brand stays recognisable.
 private val Light = lightColorScheme(
-    primary = Color(0xFF0B5D57),
+    primary = Color(0xFF0A4F4A),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD5EEEA),
+    primaryContainer = Color(0xFFDCEAE6),
     onPrimaryContainer = Color(0xFF053B37),
-    secondary = Color(0xFF4A4C55),
+    secondary = Color(0xFF4C6562),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEFEDE6),
-    onSecondaryContainer = Color(0xFF15161A),
-    tertiary = Color(0xFF8A5A00),
-    background = Color(0xFFF7F6F2),
-    onBackground = Color(0xFF15161A),
-    surface = Color(0xFFF7F6F2),
-    onSurface = Color(0xFF15161A),
-    surfaceVariant = Color(0xFFEFEDE6),
-    onSurfaceVariant = Color(0xFF4A4C55),
+    secondaryContainer = Color(0xFFE1EAE7),
+    onSecondaryContainer = Color(0xFF0D2B29),
+    tertiary = Color(0xFF7A4E00),
+    background = Color(0xFFEDF2F0),
+    onBackground = Color(0xFF0D2B29),
+    surface = Color(0xFFEDF2F0),
+    onSurface = Color(0xFF0D2B29),
+    surfaceVariant = Color(0xFFE1EAE7),
+    onSurfaceVariant = Color(0xFF4C6562),
     surfaceContainerLowest = Color.White,
     surfaceContainerLow = Color(0xFFFFFFFF),
     surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFF2F0EA),
-    surfaceContainerHighest = Color(0xFFEFEDE6),
-    outline = Color(0xFFC4C0B3),
-    outlineVariant = Color(0xFFDCD9CF),
+    surfaceContainerHigh = Color(0xFFE6EEEB),
+    surfaceContainerHighest = Color(0xFFE1EAE7),
+    outline = Color(0xFFA9BDB8),
+    outlineVariant = Color(0xFFCBD8D4),
     error = Color(0xFFB42318),
     onError = Color.White,
     errorContainer = Color(0xFFFBE4E1),
@@ -50,28 +54,28 @@ private val Light = lightColorScheme(
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFF6FD3C7),
+    primary = Color(0xFF7FD0C4),
     onPrimary = Color(0xFF00302C),
-    primaryContainer = Color(0xFF0B403B),
+    primaryContainer = Color(0xFF14504B),
     onPrimaryContainer = Color(0xFFBDEEE7),
-    secondary = Color(0xFFB4B6BD),
+    secondary = Color(0xFF9DB5B0),
     onSecondary = Color(0xFF15161A),
-    secondaryContainer = Color(0xFF22262C),
-    onSecondaryContainer = Color(0xFFECEBE6),
+    secondaryContainer = Color(0xFF184642),
+    onSecondaryContainer = Color(0xFFE4EFEC),
     tertiary = Color(0xFFF0BE62),
-    background = Color(0xFF0E1013),
-    onBackground = Color(0xFFECEBE6),
-    surface = Color(0xFF0E1013),
-    onSurface = Color(0xFFECEBE6),
-    surfaceVariant = Color(0xFF1C2026),
-    onSurfaceVariant = Color(0xFFB4B6BD),
-    surfaceContainerLowest = Color(0xFF0B0D10),
-    surfaceContainerLow = Color(0xFF13161A),
-    surfaceContainer = Color(0xFF171A1F),
-    surfaceContainerHigh = Color(0xFF1C2026),
-    surfaceContainerHighest = Color(0xFF22262C),
-    outline = Color(0xFF363B44),
-    outlineVariant = Color(0xFF262A31),
+    background = Color(0xFF082422),
+    onBackground = Color(0xFFE4EFEC),
+    surface = Color(0xFF082422),
+    onSurface = Color(0xFFE4EFEC),
+    surfaceVariant = Color(0xFF143F3B),
+    onSurfaceVariant = Color(0xFF9DB5B0),
+    surfaceContainerLowest = Color(0xFF061D1B),
+    surfaceContainerLow = Color(0xFF0B2B28),
+    surfaceContainer = Color(0xFF0E322F),
+    surfaceContainerHigh = Color(0xFF143F3B),
+    surfaceContainerHighest = Color(0xFF184642),
+    outline = Color(0xFF2F615C),
+    outlineVariant = Color(0xFF1F4A46),
     error = Color(0xFFFF8A80),
     onError = Color(0xFF3B0A06),
     errorContainer = Color(0xFF3A1512),
@@ -87,7 +91,25 @@ private val DarkStatus = StatusColors(ok = Color(0xFF43D68F), warn = Color(0xFFF
 
 val LocalStatusColors = staticCompositionLocalOf { LightStatus }
 
-private val Type = Typography().let { t ->
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val Alexandria = FontFamily(
+    listOf(400, 500, 600, 700).map {
+        Font(R.font.alexandria, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
+    },
+)
+
+private fun Typography.inAlexandria() = copy(
+    displayLarge = displayLarge.copy(fontFamily = Alexandria), displayMedium = displayMedium.copy(fontFamily = Alexandria),
+    displaySmall = displaySmall.copy(fontFamily = Alexandria), headlineLarge = headlineLarge.copy(fontFamily = Alexandria),
+    headlineMedium = headlineMedium.copy(fontFamily = Alexandria), headlineSmall = headlineSmall.copy(fontFamily = Alexandria),
+    titleLarge = titleLarge.copy(fontFamily = Alexandria), titleMedium = titleMedium.copy(fontFamily = Alexandria),
+    titleSmall = titleSmall.copy(fontFamily = Alexandria), bodyLarge = bodyLarge.copy(fontFamily = Alexandria),
+    bodyMedium = bodyMedium.copy(fontFamily = Alexandria), bodySmall = bodySmall.copy(fontFamily = Alexandria),
+    labelLarge = labelLarge.copy(fontFamily = Alexandria), labelMedium = labelMedium.copy(fontFamily = Alexandria),
+    labelSmall = labelSmall.copy(fontFamily = Alexandria),
+)
+
+private val Type = Typography().inAlexandria().let { t ->
     t.copy(
         displaySmall = t.displaySmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
         headlineLarge = t.headlineLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
@@ -96,7 +118,7 @@ private val Type = Typography().let { t ->
         titleLarge = t.titleLarge.copy(fontWeight = FontWeight.SemiBold),
         titleMedium = t.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         labelLarge = t.labelLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
-        bodyLarge = t.bodyLarge.copy(lineHeight = 24.sp),
+        bodyLarge = t.bodyLarge.copy(lineHeight = 26.sp),
     )
 }
 
@@ -108,7 +130,7 @@ private val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(32.dp),
 )
 
-val MonoStyle = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp)
+val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp)
 
 @Composable
 fun AgentringTheme(content: @Composable () -> Unit) {

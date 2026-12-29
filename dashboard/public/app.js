@@ -73,7 +73,7 @@ const views = {
   day() {
     const box = el('input', {type: 'search', value: words, placeholder: 'دوّر في كل اللي حصل', className: 'grow', 'aria-label': 'بحث'});
     return [el('form', {className: 'row filters', onsubmit: async e => { e.preventDefault(); words = box.value; await load(); draw(); }}, box, el('button', {}, 'دوّر')),
-      el('div', {className: 'row filters'}, ...FILTERS.map(([k, t]) => el('button', {'aria-pressed': String(k === filter), onclick: async () => { filter = k; await load(); draw(); }}, t))),
+      el('div', {className: 'row filters chips'}, ...FILTERS.map(([k, t]) => el('button', {'aria-pressed': String(k === filter), onclick: async () => { filter = k; await load(); draw(); }}, t))),
       ...(rows.length ? thread(rows) : [el('p', {className: 'empty'}, words || filter ? 'مفيش حاجة بالوصف ده.' : 'لسه مفيش حاجة مسجلة. ابعت أول طلب من تحت.')]), older()];
   },
   memory() {

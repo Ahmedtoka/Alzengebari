@@ -6,9 +6,9 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
@@ -42,6 +44,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -73,8 +77,12 @@ import dev.agentring.app.data.Pairing
 import dev.agentring.app.notify.Notifications
 import dev.agentring.app.push.PushState
 import dev.agentring.core.RelaySocket
+import dev.agentring.core.SharedContent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
 
 private enum class Tab { HOME, MESSAGES, SETTINGS }
 
@@ -96,7 +104,7 @@ fun MainScaffold(pairing: Pairing, openMessages: MutableState<Boolean>) {
                 NavigationBarItem(
                     selected = tab == Tab.HOME,
                     onClick = { tab = Tab.HOME },
-                    icon = { Icon(painterResource(R.drawable.ic_call), null) },
+                    icon = { Icon(Icons.Filled.Home, null) },
                     label = { Text(stringResource(R.string.tab_home)) },
                     modifier = Modifier.testTag("tab_home"),
                 )
@@ -123,7 +131,7 @@ fun MainScaffold(pairing: Pairing, openMessages: MutableState<Boolean>) {
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
-                Tab.HOME -> HomeScreen(pairing)
+                Tab.HOME -> HomeScreen(pairing) { tab = Tab.MESSAGES }
                 Tab.MESSAGES -> MessagesScreen(pairing)
                 Tab.SETTINGS -> SettingsScreen(pairing)
             }
@@ -132,87 +140,166 @@ fun MainScaffold(pairing: Pairing, openMessages: MutableState<Boolean>) {
 }
 
 @Composable
-private fun HomeScreen(pairing: Pairing) {
+private fun HomeScreen(pairing: Pairing, openMessages: () -> Unit) {
     val relay by Graph.connection.relayState.collectAsStateWithLifecycle()
     val agent by Graph.connection.agentOnline.collectAsStateWithLifecycle()
-    val push by Graph.push.state.collectAsStateWithLifecycle()
     val revoked by Graph.pairing.revoked.collectAsStateWithLifecycle()
     val joinOffer by Graph.calls.joinOffer.collectAsStateWithLifecycle()
     val status by Graph.connection.status.collectAsStateWithLifecycle()
+    val messages by Graph.messages.messages.collectAsStateWithLifecycle()
     val colors = LocalStatusColors.current
+    var input by rememberSaveable { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            AgentAvatar(pairing.agentName, online = agent)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(pairing.agentName, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.testTag("agent_name"))
-                val (label, color) = when (agent) {
-                    true -> stringResource(R.string.agent_online) to colors.ok
-                    false -> stringResource(R.string.agent_offline) to colors.idle
-                    null -> stringResource(R.string.agent_unknown) to colors.idle
-                }
-                StatusPill(label, color)
+    fun ask(text: String) {
+        if (text.isBlank() || sending) return
+        sending = true
+        failed = false
+        Graph.appScope.launch(Dispatchers.Main.immediate) {
+            try {
+                val generation = Graph.messages.generation
+                val api = Graph.api() ?: error("not paired")
+                val m = withContext(Dispatchers.IO) { api.postMessage(text.trim(), clientMsgId = UUID.randomUUID().toString()) }
+                Graph.messages.upsert(m, generation = generation)
+                input = ""
+                openMessages()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+            } finally {
+                sending = false
             }
         }
+    }
 
-        joinOffer?.let { JoinCallCard(it) }
-
-        if (revoked) {
-            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.large) {
-                Column(Modifier.padding(20.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.revoked_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
-                    Text(stringResource(R.string.revoked_body), color = MaterialTheme.colorScheme.onErrorContainer)
-                    Button(onClick = { Graph.unpair() }) { Text(stringResource(R.string.pair_again)) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        KangaStrip()
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                AgentAvatar(pairing.agentName, online = agent)
+                Column(Modifier.weight(1f)) {
+                    Text("Alzengebari", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.testTag("agent_name"))
+                    val (label, color) = when {
+                        relay != RelaySocket.State.CONNECTED -> stringResource(R.string.home_no_server) to colors.bad
+                        agent == true -> stringResource(R.string.home_ready) to colors.ok
+                        agent == false -> stringResource(R.string.home_away) to colors.bad
+                        else -> stringResource(R.string.agent_unknown) to colors.idle
+                    }
+                    Text(label, style = MaterialTheme.typography.bodyMedium, color = color)
                 }
+            }
+
+            joinOffer?.let { JoinCallCard(it) }
+
+            if (revoked) {
+                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.large) {
+                    Column(Modifier.padding(20.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.revoked_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(stringResource(R.string.revoked_body), color = MaterialTheme.colorScheme.onErrorContainer)
+                        Button(onClick = { Graph.unpair() }) { Text(stringResource(R.string.pair_again)) }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = { Text(stringResource(R.string.home_ask)) },
+                minLines = 2,
+                maxLines = 6,
+                shape = MaterialTheme.shapes.large,
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
+                trailingIcon = {
+                    FilledIconButton(
+                        onClick = { ask(input) },
+                        enabled = input.isNotBlank() && !sending && !revoked,
+                        modifier = Modifier.padding(end = 8.dp).testTag("home_send"),
+                    ) {
+                        if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send))
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().testTag("home_input"),
+            )
+            if (failed) Text(stringResource(R.string.home_failed), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+
+            CallAgentButton(pairing, relayConnected = relay == RelaySocket.State.CONNECTED, agentOnline = agent == true, revoked = revoked)
+            status?.callTime?.let { CallTimeCard(it) }
+            if (!rememberCallsReady()) CallReadinessCard()
+
+            messages.lastOrNull { it.fromAgent }?.let { last ->
+                BrandCard(onClick = openMessages, modifier = Modifier.testTag("last_reply")) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.home_last), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val shared = remember(last.text) { SharedContent.parse(last.text) }
+                        Text(
+                            withoutDashboardLink(shared.text).ifEmpty { shared.files.joinToString { it.name } },
+                            style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Column {
+                val dashboard = stringResource(R.string.ask_dashboard)
+                val today = stringResource(R.string.ask_today)
+                val dates = stringResource(R.string.ask_dates)
+                AskRow(stringResource(R.string.home_dashboard), !sending && !revoked, "ask_dashboard") { ask(dashboard) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                AskRow(today, !sending && !revoked, "ask_today") { ask(today) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                AskRow(dates, !sending && !revoked, "ask_dates") { ask(dates) }
             }
         }
+    }
+}
 
-        BrandCard {
-            Column(
-                Modifier.fillMaxWidth().padding(vertical = 28.dp, horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                CallAgentButton(pairing, relayConnected = relay == RelaySocket.State.CONNECTED, agentOnline = agent == true, revoked = revoked)
-            }
+/** One thing to ask for with a tap. */
+@Composable
+private fun AskRow(text: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, color = Color.Transparent, modifier = Modifier.fillMaxWidth().testTag(tag)) {
+        Row(Modifier.padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
 
-        status?.callTime?.let { CallTimeCard(it) }
-
-        if (!rememberCallsReady()) CallReadinessCard()
-
-        BrandCard {
-            Column(Modifier.padding(vertical = 8.dp)) {
-                Text(
-                    stringResource(R.string.connection),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
-                val (relayText, relayColor) = when (relay) {
-                    RelaySocket.State.CONNECTED -> stringResource(R.string.connected) to colors.ok
-                    RelaySocket.State.CONNECTING -> stringResource(R.string.connecting) to colors.warn
-                    RelaySocket.State.DISCONNECTED -> stringResource(R.string.offline) to colors.bad
-                }
-                StatusRow(stringResource(R.string.status_relay), relayText, relayColor, "relay_status")
-                val (agentText, agentColor) = when (agent) {
-                    true -> stringResource(R.string.online) to colors.ok
-                    false -> stringResource(R.string.offline) to colors.bad
-                    null -> stringResource(R.string.unknown) to colors.idle
-                }
-                StatusRow(stringResource(R.string.status_agent), agentText, agentColor, "agent_status")
-                val (pushText, pushColor) = when (val s = push) {
-                    PushState.Registered -> stringResource(R.string.push_registered) to colors.ok
-                    PushState.Registering -> stringResource(R.string.push_registering) to colors.warn
-                    PushState.NotConfigured -> stringResource(R.string.push_not_configured) to colors.warn
-                    is PushState.Unavailable -> stringResource(R.string.push_unavailable, s.reason) to colors.bad
-                    is PushState.Error -> stringResource(R.string.push_error, s.message) to colors.bad
-                }
-                StatusRow(stringResource(R.string.status_push), pushText, pushColor, "push_status")
+/** What works and what does not: the server, the assistant and notifications. */
+@Composable
+private fun ConnectionCard() {
+    val relay by Graph.connection.relayState.collectAsStateWithLifecycle()
+    val agent by Graph.connection.agentOnline.collectAsStateWithLifecycle()
+    val push by Graph.push.state.collectAsStateWithLifecycle()
+    val colors = LocalStatusColors.current
+    BrandCard {
+        Column(Modifier.padding(vertical = 8.dp)) {
+            val (relayText, relayColor) = when (relay) {
+                RelaySocket.State.CONNECTED -> stringResource(R.string.connected) to colors.ok
+                RelaySocket.State.CONNECTING -> stringResource(R.string.connecting) to colors.warn
+                RelaySocket.State.DISCONNECTED -> stringResource(R.string.offline) to colors.bad
             }
+            StatusRow(stringResource(R.string.status_relay), relayText, relayColor, "relay_status")
+            val (agentText, agentColor) = when (agent) {
+                true -> stringResource(R.string.online) to colors.ok
+                false -> stringResource(R.string.offline) to colors.bad
+                null -> stringResource(R.string.unknown) to colors.idle
+            }
+            StatusRow(stringResource(R.string.status_agent), agentText, agentColor, "agent_status")
+            val (pushText, pushColor) = when (val s = push) {
+                PushState.Registered -> stringResource(R.string.push_registered) to colors.ok
+                PushState.Registering -> stringResource(R.string.push_registering) to colors.warn
+                PushState.NotConfigured -> stringResource(R.string.push_not_configured) to colors.warn
+                is PushState.Unavailable -> stringResource(R.string.push_unavailable, s.reason) to colors.bad
+                is PushState.Error -> stringResource(R.string.push_error, s.message) to colors.bad
+            }
+            StatusRow(stringResource(R.string.status_push), pushText, pushColor, "push_status")
         }
     }
 }
@@ -241,30 +328,6 @@ private fun CallAgentButton(pairing: Pairing, relayConnected: Boolean, agentOnli
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { place() }
 
     val enabled = relayConnected && agentOnline && idle && !placing && !revoked
-    val scheme = MaterialTheme.colorScheme
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(132.dp)) {
-        if (enabled) {
-            Box(
-                Modifier.size(132.dp).background(
-                    Brush.radialGradient(listOf(scheme.primary.copy(alpha = 0.25f), Color.Transparent)),
-                    CircleShape,
-                ),
-            )
-        }
-        FilledIconButton(
-            onClick = { if (CallPermissions.hasMic(ctx)) place() else mic.launch(Manifest.permission.RECORD_AUDIO) },
-            enabled = enabled,
-            shape = CircleShape,
-            modifier = Modifier.size(92.dp).testTag("call_agent"),
-        ) {
-            if (placing) {
-                CircularProgressIndicator(Modifier.size(32.dp), color = scheme.onPrimary, strokeWidth = 3.dp)
-            } else {
-                Icon(painterResource(R.drawable.ic_call), stringResource(R.string.call_agent), Modifier.size(40.dp))
-            }
-        }
-    }
-    Text(stringResource(R.string.call_agent_named, pairing.agentName), style = MaterialTheme.typography.titleLarge)
     val hint = when {
         error != null -> stringResource(error!!)
         placing -> stringResource(R.string.call_calling, pairing.agentName)
@@ -273,13 +336,35 @@ private fun CallAgentButton(pairing: Pairing, relayConnected: Boolean, agentOnli
         !idle -> stringResource(R.string.call_agent_in_call)
         else -> stringResource(R.string.call_agent_hint, pairing.agentName)
     }
-    Text(
-        hint,
-        style = MaterialTheme.typography.bodyMedium,
-        color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.testTag("call_agent_hint"),
-    )
+    Surface(
+        onClick = { if (CallPermissions.hasMic(ctx)) place() else mic.launch(Manifest.permission.RECORD_AUDIO) },
+        enabled = enabled,
+        shape = MaterialTheme.shapes.large,
+        color = if (enabled || placing) Sea else MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = if (enabled || placing) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        border = if (enabled || placing) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().testTag("call_agent"),
+    ) {
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(
+                Modifier.size(56.dp).background(if (enabled || placing) Brass else MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                val ink = Color(0xFF062624)
+                if (placing) CircularProgressIndicator(Modifier.size(26.dp), color = ink, strokeWidth = 3.dp)
+                else Icon(painterResource(R.drawable.ic_call), null, Modifier.size(28.dp), tint = ink)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.call_agent_named, pairing.agentName), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    hint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (error != null && !enabled) MaterialTheme.colorScheme.error else androidx.compose.material3.LocalContentColor.current,
+                    modifier = Modifier.testTag("call_agent_hint"),
+                )
+            }
+        }
+    }
     if (error == R.string.call_agent_quota) PlanDashboardButton(pairing)
 }
 
@@ -341,6 +426,8 @@ private fun SettingsScreen(pairing: Pairing) {
     ) {
         Text(stringResource(R.string.tab_settings), style = MaterialTheme.typography.headlineMedium)
 
+        SectionLabel(stringResource(R.string.connection))
+        ConnectionCard()
         SectionLabel(stringResource(R.string.settings_pairing))
         BrandCard {
             Column(Modifier.padding(vertical = 6.dp)) {

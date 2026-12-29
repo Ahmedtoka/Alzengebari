@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="ar">
-    <string name="app_name" translatable="false">الزنجباري</string>
+    <string name="app_name" translatable="false">Alzengebari</string>
     <string name="you">إنت</string>
 
     <!-- Onboarding -->
@@ -177,6 +177,18 @@
     <string name="try_self_3_body">مثلًا: «كلمني لما تخلّص».</string>
     <string name="open_app">افتح الزنجباري</string>
     <string name="copy">انسخ</string>
+    <string name="home_ready">صاحي ومستني طلبك</string>
+    <string name="home_away">مش متصل دلوقتي. طلبك هيستناه.</string>
+    <string name="home_no_server">مفيش اتصال بالسيرفر</string>
+    <string name="home_ask">اسأل أو اطلب أي حاجة…</string>
+    <string name="home_failed">الطلب ما اتبعتش. اتأكد من النت ودوس تاني.</string>
+    <string name="home_last">آخر رد</string>
+    <string name="home_dashboard">هات لينك الداش بورد</string>
+    <string name="ask_dashboard">داش بورد</string>
+    <string name="ask_today">إيه اللي اتعمل النهارده؟</string>
+    <string name="ask_dates">إيه مواعيدي الجاية؟</string>
+    <string name="open_the_dashboard">افتح الداش بورد</string>
+    <string name="attach">ابعت ملف أو صورة</string>
     <string name="connection">الاتصال</string>
     <string name="agent_online">متاح</string>
     <string name="agent_offline">مش متاح</string>

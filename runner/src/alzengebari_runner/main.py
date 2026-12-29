@@ -211,7 +211,7 @@ class Runner:
             await asyncio.sleep(5)
 
     async def _due(self, r: dict[str, Any]) -> None:
-        self.journal.add("reminder", f"جه ميعاد ({r['how']})", r["text"])
+        self.journal.add("reminder", {'call': 'جه ميعاد مكالمة', 'task': 'جه ميعاد شغل'}.get(r['how'], 'جه ميعاد'), r["text"])
         if r["late"]:
             await self.post(f"⏰ فات ميعاده وأنا مش شغال: {r['text']}")
         elif r["how"] == "task":

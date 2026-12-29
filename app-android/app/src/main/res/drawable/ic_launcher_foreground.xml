@@ -1,17 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Alzengebari mark: the Arabic letter zay, inside the adaptive-icon safe zone. -->
+<!-- Alzengebari mark: two dhow sails that make an A, inside the adaptive-icon safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="9"
-        android:strokeLineCap="round"
-        android:pathData="M66,47C71,63 60,77 39,77" />
-    <path
-        android:fillColor="#F0BE62"
-        android:pathData="M56,33a6,6 0,1 0,12 0a6,6 0,1 0,-12 0z" />
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M57,25C54,47 45,66 28,80L52,80C57,63 59,44 57,25Z" />
+    <path android:fillColor="#E6AE45" android:pathData="M63,25C67,44 74,62 84,80L62,80C65,62 65,43 63,25Z" />
 </vector>

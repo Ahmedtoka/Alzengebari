@@ -143,6 +143,7 @@ class M1EndToEndTest {
         compose.onNodeWithTag("continue").performClick()
 
         // 2. Home shows a live connection to the relay.
+        compose.onNodeWithTag("tab_settings").performClick()
         waitForTag("relay_status", context.getString(R.string.connected), timeoutMs = 20_000)
         screenshot("03-home")
 

@@ -64,5 +64,5 @@ details summary{cursor:pointer}
 .door main{max-width:26rem;margin:0 auto;padding:16vh 1.5rem 2rem;text-align:center;display:grid;gap:1rem;justify-items:center}
 .door h1{font-size:2.4rem;letter-spacing:-.03em;line-height:1.2}
 .say{font-size:1.3rem;font-weight:600;background:#0A4F4A;color:#fff;border-radius:16px 4px 16px 16px;padding:.5rem 1.4rem}
-@media (max-width:40rem){.top{padding-top:1rem}#state{margin-inline-start:0;flex-basis:100%}.thread li{grid-template-columns:1fr;gap:.1rem}time{padding:0}nav a{padding-inline:.7rem}}
+@media (max-width:40rem){.top{padding-top:1rem}#state{margin-inline-start:0;flex-basis:100%}.thread li{grid-template-columns:1fr;gap:.1rem}time{padding:0}nav{padding-inline:.5rem}nav a{flex:1;text-align:center;padding-inline:.15rem;font-size:.86rem}.chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-1.25rem;padding-inline:1.25rem}.chips button{white-space:nowrap;padding-block:.4rem}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}

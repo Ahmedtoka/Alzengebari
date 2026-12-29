@@ -50,6 +50,14 @@ import java.util.UUID
 
 /** Receives what the user shares from WhatsApp or any app. Nothing leaves the phone until they press send. */
 class ShareActivity : ComponentActivity() {
+    companion object {
+        /** The same screen for files picked inside the app. */
+        fun intent(ctx: android.content.Context, uris: List<Uri>): Intent = Intent(ctx, ShareActivity::class.java)
+            .setAction(Intent.ACTION_SEND_MULTIPLE)
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
     private class TooLarge : Exception()
 
     private val uploaded = HashMap<Uri, SharedContent.FileRef>()

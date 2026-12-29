@@ -224,7 +224,8 @@ private fun WelcomePage(onNext: () -> Unit) {
         )
     }) {
         Spacer(Modifier.height(24.dp))
-        HeroBadge(painterResource(R.drawable.ic_call), pulse = true)
+        BrandMark(112.dp)
+        Wordmark()
         Text(
             stringResource(R.string.welcome_title),
             style = MaterialTheme.typography.headlineLarge,

@@ -163,24 +163,13 @@ fun BrandCard(
     }
 }
 
-/** Avatar circle with the agent's initial. */
+/** The assistant: its mark, with a dot while it is online. */
 @Composable
 fun AgentAvatar(name: String, size: Dp = 56.dp, online: Boolean? = null) {
     val scheme = MaterialTheme.colorScheme
     val status = LocalStatusColors.current
     Box {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(size)
-                .background(Brush.linearGradient(listOf(scheme.primary, scheme.primary.copy(alpha = 0.7f))), CircleShape),
-        ) {
-            Text(
-                name.trim().removePrefix("ال").take(1).uppercase().ifEmpty { "A" },
-                style = MaterialTheme.typography.headlineSmall,
-                color = scheme.onPrimary,
-            )
-        }
+        BrandMark(size)
         if (online != null) {
             Box(
                 Modifier

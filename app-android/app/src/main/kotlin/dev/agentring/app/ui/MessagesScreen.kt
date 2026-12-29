@@ -137,6 +137,12 @@ fun MessagesScreen(pairing: Pairing) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+            ) { uris -> if (uris.isNotEmpty()) ctx.startActivity(ShareActivity.intent(ctx, uris)) }
+            androidx.compose.material3.IconButton(onClick = { pick.launch(arrayOf("*/*")) }, modifier = Modifier.testTag("attach")) {
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_attach), stringResource(R.string.attach))
+            }
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
@@ -257,6 +263,27 @@ private fun messageTime(at: Long, now: Long = System.currentTimeMillis()): Strin
     }
 }
 
+private val LINK = Regex("https?://[^\\s<>\"«»]+")
+
+private val SIGN_IN = Regex("https?://[^\\s<>\"]+/login\\?t=[\\w.-]+")
+
+/** The dashboard's one-time link, shown as a button instead of a page of letters. */
+internal fun dashboardLink(text: String): String? = SIGN_IN.find(text)?.value
+
+internal fun withoutDashboardLink(text: String): String = text.replace(SIGN_IN, "").trim()
+
+/** Web links in a message open with a tap. */
+private fun linked(text: String) = androidx.compose.ui.text.buildAnnotatedString {
+    append(text)
+    val style = androidx.compose.ui.text.TextLinkStyles(
+        androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline),
+    )
+    LINK.findAll(text).forEach { m ->
+        val url = m.value.trimEnd('.', ',', '،', ')', '؟', '!', ':')
+        addLink(androidx.compose.ui.text.LinkAnnotation.Url(url, style), m.range.first, m.range.first + url.length)
+    }
+}
+
 @Composable
 private fun Bubble(m: Message, showRead: Boolean) {
     val mine = !m.fromAgent
@@ -277,7 +304,16 @@ private fun Bubble(m: Message, showRead: Boolean) {
             border = if (mine) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.widthIn(max = 300.dp),
         ) {
-            Text(shared.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
+            val dashboard = if (mine) null else dashboardLink(shared.text)
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(linked(if (dashboard == null) shared.text else withoutDashboardLink(shared.text)), style = MaterialTheme.typography.bodyLarge)
+                if (dashboard != null) {
+                    val uris = androidx.compose.ui.platform.LocalUriHandler.current
+                    androidx.compose.material3.Button(
+                        onClick = { runCatching { uris.openUri(dashboard) } }, modifier = Modifier.testTag("open_dashboard"),
+                    ) { Text(stringResource(R.string.open_the_dashboard)) }
+                }
+            }
         }
         val time = messageTime(m.createdAt)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -287,7 +323,7 @@ private fun Bubble(m: Message, showRead: Boolean) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             )
-            if (!mine && shared.text.isNotEmpty() && !Approval.isCard(m)) {
+            if (!mine && shared.text.isNotEmpty() && !Approval.isCard(m) && dashboardLink(shared.text) == null) {
                 androidx.compose.material3.TextButton(
                     onClick = { shareText(ctx, shared.text) }, modifier = Modifier.testTag("share_text"),
                 ) { Text(stringResource(R.string.share), style = MaterialTheme.typography.labelMedium) }
