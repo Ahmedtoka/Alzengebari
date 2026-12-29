@@ -469,6 +469,8 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     cfg = tomllib.loads((HOME / "runner.toml").read_text(encoding="utf-8"))
     os.environ.pop("AGENTRING_API_KEY", None)  # never inherited by commands Claude runs
+    if f := cfg.get("claude_token_file"):  # on a server there is no signed-in Claude to use
+        os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = Path(f).read_text(encoding="utf-8-sig").strip()
     try:
         asyncio.run(serve(cfg))
     except (FatalSyncError, RelayError) as e:

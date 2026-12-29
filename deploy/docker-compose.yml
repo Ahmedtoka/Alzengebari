@@ -129,6 +129,39 @@ services:
       - caddy-data:/data
       - caddy-config:/config
 
+  panel:
+    build: ../dashboard
+    image: alzengebari-panel:local
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      PANEL_DSN: sqlite:/data/panel.sqlite
+    volumes:
+      - panel-data:/data
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+
+  # The always-on assistant. Its settings and secrets live in the assistant-home volume;
+  # it starts only with: docker compose --profile assistant up -d
+  assistant:
+    profiles: [assistant]
+    build:
+      context: ..
+      dockerfile: runner/Dockerfile
+    image: alzengebari-assistant:local
+    restart: unless-stopped
+    logging: *logging
+    depends_on: [relay]
+    volumes:
+      - assistant-home:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 256
+
   # Optional: the agentring daemon on this server (see the top of this file). Its config,
   # API key and provider keys (/config/.env) live in the daemon-home volume.
   # Extra `serve` flags: AGENTRING_SERVE_FLAGS in .env, e.g. --ai.
@@ -158,3 +191,5 @@ volumes:
   caddy-data:
   caddy-config:
   daemon-home:
+  panel-data:
+  assistant-home:

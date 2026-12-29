@@ -14,7 +14,18 @@
 	handle /rtc* {
 		reverse_proxy livekit:7880
 	}
-	handle {
+	handle /v1/* {
 		reverse_proxy relay:8080
+	}
+	handle /healthz {
+		reverse_proxy relay:8080
+	}
+	# The user's laptop, working for the assistant on this server (profile "assistant").
+	handle /laptop {
+		reverse_proxy assistant:8791
+	}
+	# The dashboard.
+	handle {
+		reverse_proxy panel:80
 	}
 }
