@@ -1,6 +1,5 @@
 package dev.agentring.app.ui
 
-import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -180,6 +179,20 @@ fun MessagesScreen(pairing: Pairing) {
     }
 }
 
+/** Arabic time label, whatever the phone's language. */
+private fun messageTime(at: Long, now: Long = System.currentTimeMillis()): String {
+    val zone = java.time.ZoneId.systemDefault()
+    val t = java.time.Instant.ofEpochMilli(at).atZone(zone)
+    val clock = "%d:%02d %s".format(java.util.Locale.US, (t.hour + 11) % 12 + 1, t.minute, if (t.hour < 12) "ص" else "م")
+    val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    return when {
+        now - at < 60_000 -> "دلوقتي"
+        t.toLocalDate() == today -> clock
+        t.toLocalDate() == today.minusDays(1) -> "امبارح $clock"
+        else -> "${t.dayOfMonth}/${t.monthValue} $clock"
+    }
+}
+
 @Composable
 private fun Bubble(m: Message, showRead: Boolean) {
     val mine = !m.fromAgent
@@ -199,7 +212,7 @@ private fun Bubble(m: Message, showRead: Boolean) {
         ) {
             Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
         }
-        val time = DateUtils.getRelativeTimeSpanString(m.createdAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+        val time = messageTime(m.createdAt)
         Text(
             if (showRead) "$time · ${stringResource(R.string.read)}" else time,
             style = MaterialTheme.typography.labelSmall,

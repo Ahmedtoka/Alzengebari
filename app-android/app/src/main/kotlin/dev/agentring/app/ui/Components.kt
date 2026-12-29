@@ -176,7 +176,7 @@ fun AgentAvatar(name: String, size: Dp = 56.dp, online: Boolean? = null) {
                 .background(Brush.linearGradient(listOf(scheme.primary, scheme.primary.copy(alpha = 0.7f))), CircleShape),
         ) {
             Text(
-                name.trim().take(1).uppercase().ifEmpty { "A" },
+                name.trim().removePrefix("ال").take(1).uppercase().ifEmpty { "A" },
                 style = MaterialTheme.typography.headlineSmall,
                 color = scheme.onPrimary,
             )

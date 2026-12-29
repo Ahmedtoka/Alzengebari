@@ -30,10 +30,10 @@ data class QrPayload(
             val p = try {
                 ProtocolJson.decodeFromString<QrPayload>(raw.trim())
             } catch (e: Exception) {
-                throw IllegalArgumentException("This is not an agentring pairing code")
+                throw IllegalArgumentException("ده مش كود ربط الزنجباري")
             }
-            require(p.v == 1) { "Unsupported pairing code version ${p.v}; update the app" }
-            require(p.pairingToken.startsWith("pt_")) { "Invalid pairing token" }
+            require(p.v == 1) { "الكود ده محتاج نسخة أحدث من التطبيق" }
+            require(p.pairingToken.startsWith("pt_")) { "كود الربط مش صحيح" }
             RelayUrlPolicy.check(p.relayUrl)
             return p
         }

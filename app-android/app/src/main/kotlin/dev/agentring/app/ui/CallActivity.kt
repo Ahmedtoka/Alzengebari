@@ -279,7 +279,7 @@ fun CallScreen(
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.radialGradient(listOf(Color(0xFF3A1F12), Color(0xFF0C0F12)), radius = 1400f, center = androidx.compose.ui.geometry.Offset(540f, 0f))),
+            .background(Brush.radialGradient(listOf(Color(0xFF0B403B), Color(0xFF0C0F12)), radius = 1400f, center = androidx.compose.ui.geometry.Offset(540f, 0f))),
         color = Color.Transparent,
         contentColor = Color.White,
     ) {
@@ -298,9 +298,9 @@ fun CallScreen(
             }
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(104.dp).background(Brush.linearGradient(listOf(Color(0xFFFF8A4C), Color(0xFFC2410C))), CircleShape),
+                modifier = Modifier.size(104.dp).background(Brush.linearGradient(listOf(Color(0xFF2A8F85), Color(0xFF0B5D57))), CircleShape),
             ) {
-                Text(info.agentName.trim().take(1).uppercase().ifEmpty { "A" }, fontSize = 44.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Text(info.agentName.trim().removePrefix("ال").take(1).uppercase().ifEmpty { "A" }, fontSize = 44.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             }
             Spacer(Modifier.height(20.dp))
             Text(info.agentName, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.testTag("call_agent"))

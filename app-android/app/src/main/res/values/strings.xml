@@ -14,7 +14,7 @@
     <string name="pair">اربط</string>
     <string name="pairing">بيتربط…</string>
     <string name="scan_failed">ما عرفناش نصوّر الكود: %1$s</string>
-    <string name="done_title">اتربطت بـ%1$s</string>
+    <string name="done_title">اتربطت مع %1$s</string>
     <string name="done_no_push">الإشعارات لسه مش متظبطة على السيرفر، فالرسايل والمكالمات هتوصل والتطبيق مفتوح بس.</string>
     <string name="continue_">كمّل</string>
 
@@ -57,7 +57,7 @@
 
     <!-- Messages -->
     <string name="messages_empty">لما %1$s يبعتلك هتلاقيها هنا. وممكن تبدأ إنت.</string>
-    <string name="message_hint">اكتب لـ%1$s</string>
+    <string name="message_hint">رسالة إلى %1$s</string>
     <string name="send">ابعت</string>
     <string name="read">اتقرت</string>
     <string name="send_failed">ما اتبعتتش: %1$s</string>
