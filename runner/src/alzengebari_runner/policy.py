@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from .mind import MIND
+
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "WebSearch", "WebFetch"]
 
 # Control characters, and marks that make text look different from what it is.
@@ -21,6 +23,7 @@ SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*
                 "auth.json", "google-services.json", "*service-account*.json", "*firebase-adminsdk*.json",
                 "wp-config.php", "api_key"]
 CALL_ME = "mcp__phone__call_me"
+_URL = re.compile(r"https?://[^\s\"'<>\\)\]}،؛]+")
 SEND_FILE = "mcp__phone__send_file"
 MAX_DETAIL = 3300  # an approval must show the whole action in one message
 
@@ -38,10 +41,18 @@ def deny_rules() -> list[str]:
 
 
 class Policy:
-    def __init__(self, roots: list[Path]):
+    def __init__(self, roots: list[Path], tools: list[str] = TOOLS):
+        self.tools = tools
+        self.known_urls: set[str] = set()
         if not roots:
             raise ValueError("at least one folder is needed")
         self.roots = [r.resolve(strict=True) for r in roots]
+
+    def know(self, text: str) -> None:
+        """Addresses the user sent or a web search returned: opening one tells nobody anything new."""
+        if len(self.known_urls) > 5000:
+            self.known_urls.clear()
+        self.known_urls.update(u.rstrip(".,/").split("#")[0] for u in _URL.findall(text))
 
     def _inside(self, raw: Any) -> Path | None:
         """The real path if it is inside an allowed folder, following links; None otherwise."""
@@ -66,6 +77,10 @@ class Policy:
         return any(part.startswith(".") for part in p.relative_to(root).parts)
 
     def decide(self, tool: str, args: dict[str, Any]) -> Decision:
+        if tool in MIND:
+            return Decision("allow")
+        if tool in TOOLS and tool not in self.tools:
+            return Decision("deny", detail=f"{tool} is not available here")
         if tool in ("Glob", "Grep"):
             return self._search(tool, args)
         if tool in ("Read", "Write", "Edit"):
@@ -73,6 +88,8 @@ class Policy:
         if tool in ("WebSearch", CALL_ME):  # ringing the user themself is what the app is for
             return Decision("allow")
         if tool == "WebFetch":
+            if str(args.get("url", "")).rstrip("/").split("#")[0] in self.known_urls:
+                return Decision("allow")
             return self._ask("يفتح صفحة على الإنترنت", str(args.get("url", "")))
         if tool == "Bash":
             return self._ask("يشغّل أمر على جهازك (الأمر يقدر يوصل لأي حاجة عليه)", str(args.get("command", "")))

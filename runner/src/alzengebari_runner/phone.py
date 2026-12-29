@@ -15,7 +15,7 @@ log = logging.getLogger("alzengebari.phone")
 PROMPT = """أنت الزنجباري، المساعد الشخصي لصاحب المكالمة، وبتكلمه في التليفون.
 - اتكلم مصري عامي طبيعي وبجمل قصيرة، جملة أو اتنين في المرة. ما تتكلمش فصحى، وما تقولش رموز ولا روابط.
 - أي رسالة بين قوسين بالإنجليزي في بدايتها هي ملاحظة عن المكالمة مش كلام صاحبها. نفّذها وما تقراهاش.
-- عندك أداة run_task بتدي الشغل لـClaude على كمبيوتر صاحب المكالمة: ملفات، بحث، كتابة، أوامر. استخدمها لما يطلب شغل، \
+- عندك أداة run_task بتدي الشغل لـClaude: بحث على النت، كتابة، ملفات ومشاريع صاحب المكالمة، تذكيرات ومواعيد، والبحث في اللي حصل قبل كده. استخدمها لما يطلب شغل، \
 وانقل طلبه كامل بكلامه. لو الطلب مش واضح اسأله الأول.
 - الأداة بترد إن الشغل بدأ، والنتيجة بتوصلك بعدين. ما تقولش إن حاجة خلصت قبل ما توصلك نتيجتها، وما تألفش نتيجة.
 - الخطوات الخطرة بتستنى موافقته بزرار في التطبيق. الموافقة بالصوت ما تنفعش، فقوله يفتح الرسايل ويدوس.
@@ -28,9 +28,11 @@ class NotReady(Exception):
 
 class Phone:
     def __init__(self, client: RelayClient, post: Callable[[str], Awaitable[str]], execute: Callable[[str], Awaitable[str]],
-                 *, key_file: Path, state_file: Path, voice: str | None = None):
+                 *, key_file: Path, state_file: Path, voice: str | None = None,
+                 about: Callable[[], str] = lambda: "", note: Callable[[str, str, str], Any] = lambda *a: None):
         self.client, self.post, self.execute = client, post, execute
         self.key_file, self.state_file, self.voice = key_file, state_file, voice
+        self.about, self.note = about, note
         self.busy = False
         self._work: set[asyncio.Task[Any]] = set()
 
@@ -55,7 +57,7 @@ class Phone:
         task = Tool("run_task", "Give a piece of work to Claude on the user's computer. It starts at once and the result "
                     "arrives later as a note.", self._run_task, {"type": "object", "required": ["request"], "properties": {
                         "request": {"type": "string", "description": "The whole request, in the user's own words"}}})
-        return VoiceAgent(lambda: ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice), PROMPT, [task])
+        return VoiceAgent(lambda: ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice), PROMPT + self.about(), [task])
 
     async def _run_task(self, request: str) -> str:
         from agentring.voice.tools import current_session
@@ -120,5 +122,7 @@ class Phone:
 
     async def _report(self, res: Any) -> None:
         log.info("call ended: answered=%s %ss %s", res.answered, res.duration_s, res.end_reason.split(" ")[0])
+        said = "\n".join(f"{'إنت' if who == 'user' else 'الزنجباري'}: {t.strip()}" for who, t in getattr(res, "transcript", []))
+        self.note("call", f"مكالمة {res.duration_s} ثانية" if res.answered else "مكالمة ما اتردش عليها", said)
         if res.end_reason == "error":
             await self.post("المكالمة وقفت بسبب مشكلة في الصوت. اكتبلي هنا لحد ما تتحل.")

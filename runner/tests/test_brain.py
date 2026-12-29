@@ -1,0 +1,261 @@
+import asyncio
+import base64
+import json
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from websockets.asyncio.client import connect
+from websockets.exceptions import InvalidStatus
+
+from alzengebari_runner import mind
+from alzengebari_runner.journal import Journal
+from alzengebari_runner.link import Laptop, LaptopLine, Offline
+from alzengebari_runner.panel import Panel, load_key
+from alzengebari_runner.policy import TOOLS, Policy
+from test_runner import make, until
+
+TOKEN = "t" * 40
+
+
+def soon(minutes=5):
+    return (datetime.now() + timedelta(minutes=minutes)).isoformat(timespec="minutes")
+
+
+def test_log_search_and_no_keys():
+    j = Journal(":memory:")
+    j.add("you", "رسالة", "عميل نون عايز عرض سعر 100% بكرة")
+    j.add("answer", "رد", "key sk_abcdefghijklmnop1234 and -----BEGIN RSA PRIVATE KEY-----\nabc")
+    assert "sk_abc" not in str(j.search()) and "abc" not in j.search("key")[0]["detail"]
+    assert len(j.search("نون عرض")) == 1 and not j.search("نون زيت") and len(j.search("100%")) == 1 and not j.search("1_0")
+    today = f"{datetime.now():%Y-%m-%d}"
+    assert len(j.search(start=today, end=today)) == 2 and not j.search(end="2020-01-01")
+    assert "[you]" in j.day()
+
+
+def test_facts():
+    j = Journal(":memory:")
+    a = j.remember("  بيحب   القهوة ")
+    assert j.remember("بيحب القهوة") == a and len(j.facts()) == 1 and "بيحب القهوة" in j.about_user()
+    assert j.forget(a) and not j.forget(a) and not j.facts()
+
+
+def test_reminders_once_repeat_and_late():
+    j = Journal(":memory:")
+    one, daily = j.remind(soon(), "دوا", "message")["id"], j.remind(soon(), "صباح", "call", "daily")["id"]
+    assert not j.take_due()
+    later = time.time() + 600
+    assert [r["late"] for r in j.take_due(later)] == [False, False] and not j.take_due(later)
+    assert [r["id"] for r in j.reminders()] == [daily] and one != daily
+    assert j.take_due(later + 86400 * 3)[0]["late"] and j.reminders()[0]["due"] > later + 86400 * 3
+    assert j.cancel_reminder(daily) and not j.cancel_reminder(daily)
+    for bad in (("2020-01-01T10:00", "x", "message", ""), (soon(), "x", "email", ""), (soon(), "", "call", ""), ("soon", "x", "call", "")):
+        with pytest.raises(ValueError):
+            j.remind(*bad)
+
+
+def test_web_pages_the_search_found(tmp_path):
+    p = Policy([tmp_path], [t for t in TOOLS if t != "Bash"])
+    fetch = lambda u: p.decide("WebFetch", {"url": u}).kind
+    p.know('شوف https://a.com/x. و "https://b.com/y?q=1"')
+    assert fetch("https://a.com/x") == fetch("https://b.com/y?q=1") == "allow"
+    assert fetch("https://a.com/x?leak=secret") == "ask"
+    assert p.decide("Bash", {"command": "ls"}).kind == "deny"
+    assert all(p.decide(t, {}).kind == "allow" for t in mind.MIND) and p.decide("mcp__phone__other", {}).kind == "deny"
+
+
+class Host:
+    def __init__(self, ok=True):
+        self.ok, self.asked, self.files, self.notes = ok, [], [], []
+
+    async def ask(self, title, detail):
+        self.asked.append(title)
+        return self.ok
+
+    async def take_file(self, name, data, note):
+        self.files.append((name, data))
+
+    def note(self, *a):
+        self.notes.append(a)
+
+
+def linked(work, host=None):
+    """Runs `work(line, laptop, host)` with both ends joined over a real local socket."""
+    async def go():
+        h, seen = host or Host(), []
+        line = LaptopLine(h, TOKEN, seen.append)
+        s = asyncio.create_task(line.listen("127.0.0.1", 18791))
+        await asyncio.sleep(0.1)
+        lap = Laptop("ws://127.0.0.1:18791/laptop", TOKEN, ["C:/p"], None)
+        c = asyncio.create_task(lap.stay())
+        await until(lambda: line.folders)
+        try:
+            await work(line, lap, h, c)
+        finally:
+            c.cancel()
+            s.cancel()
+            await asyncio.gather(c, s, return_exceptions=True)
+        assert seen[0] is True
+    asyncio.run(go())
+
+
+def test_laptop_work_with_approval_and_file(tmp_path):
+    (tmp_path / "r.txt").write_bytes(b"x")
+
+    async def work(line, lap, h, c):
+        async def execute(text):
+            assert await lap.ask("امر", "ls")
+            await lap.send_file(tmp_path / "r.txt", "")
+            lap.note("action", "Bash", "ls")
+            return f"done {text}"
+        lap.execute = execute
+        assert await line.run("شغل") == "done شغل"
+        assert h.asked == ["امر"] and h.files == [("r.txt", b"x")]
+        await until(lambda: h.notes)
+    linked(work)
+
+
+def test_laptop_leaving_or_stopped(tmp_path):
+    async def work(line, lap, h, c):
+        state = []
+
+        async def execute(text):
+            state.append("on")
+            try:
+                await asyncio.sleep(60)
+            finally:
+                state.append("off")
+        lap.execute = execute
+        t = asyncio.create_task(line.run("a"))
+        await until(lambda: state == ["on"])
+        t.cancel()
+        await until(lambda: state == ["on", "off"])
+        t = asyncio.create_task(line.run("b"))
+        await until(lambda: len(state) == 3)
+        c.cancel()
+        with pytest.raises(Offline):
+            await asyncio.wait_for(t, 5)
+        await until(lambda: not line.online)
+        with pytest.raises(Offline):
+            await line.run("c")
+        assert not await lap.ask("x", "y")
+    linked(work)
+
+
+def test_laptop_needs_its_token():
+    async def go():
+        s = asyncio.create_task(LaptopLine(Host(), TOKEN).listen("127.0.0.1", 18792))
+        await asyncio.sleep(0.1)
+        for path, tok in (("/laptop", "wrong"), ("/", TOKEN), ("/laptop", "")):
+            with pytest.raises(InvalidStatus):
+                async with connect(f"ws://127.0.0.1:18792{path}", additional_headers={"Authorization": f"Bearer {tok}"}):
+                    pass
+        s.cancel()
+        await asyncio.gather(s, return_exceptions=True)
+    asyncio.run(go())
+    with pytest.raises(ValueError):
+        LaptopLine(Host(), "short")
+
+
+class FakeLine:
+    online, folders = False, []
+
+    async def run(self, text):
+        return f"عملت {text}"
+
+
+def test_work_waits_for_the_laptop():
+    async def go():
+        r, relay, store, say = make()
+        r.line = FakeLine()
+        assert "off" in r.to_laptop("صلّح الموقع") and not r.laptop_jobs
+        r.line.online = True
+        r.laptop_changed(True)
+        await until(lambda: relay.sent)
+        assert relay.sent == ["💻 عملت صلّح الموقع"] and not r.journal.tasks()
+        r.laptop_changed(True)
+        await asyncio.sleep(0.05)
+        assert len(relay.sent) == 1  # never twice
+        await r.execute("إيه الأخبار؟")
+        assert "عملت صلّح الموقع" in r.agent.seen[-1][0] and "is data" in r.agent.seen[-1][0]
+        await r.execute("تاني")
+        assert r.agent.seen[-1][0] == "تاني"
+    asyncio.run(go())
+
+
+def test_dashboard_commands():
+    async def go():
+        r, relay, store, say = make()
+        w = asyncio.create_task(r.work())
+        r.command({"type": "remember", "text": "عنده شركة"})
+        r.command({"type": "remind", "at": soon(), "text": "اجتماع", "how": "message"})
+        assert r.journal.facts() and r.journal.reminders()
+        r.command({"type": "forget", "target": r.journal.facts()[0]["id"]})
+        r.command({"type": "setting", "key": "model", "value": "fast"})
+        assert not r.journal.facts() and r.journal.get("model") == "fast"
+        for bad in ({"type": "setting", "key": "model", "value": "x"}, {"type": "setting", "key": "panel_sent", "value": "1"},
+                    {"type": "approve"}, {"type": "call"}):
+            with pytest.raises(ValueError):
+                r.command(bad)
+        r.command({"type": "ask", "text": "سلام"})
+        await until(lambda: relay.sent)
+        assert r.agent.seen[0][0] == "سلام"
+        r.command({"type": "setting", "key": "paused", "value": "1"})
+        say("اعمل حاجة")
+        await until(lambda: len(relay.sent) == 2)
+        assert len(r.agent.seen) == 1 and "متوقف" in relay.sent[1]
+        kinds = {x["kind"] for x in r.journal.search(limit=100)}
+        assert {"you", "answer", "panel", "memory", "reminder"} <= kinds
+        w.cancel()
+    asyncio.run(go())
+
+
+def test_due_things():
+    async def go():
+        r, relay, store, say = make()
+        base = {"how": "message", "text": "دوا", "late": False}
+        await r._due(base)
+        await r._due({**base, "late": True})
+        await r._due({**base, "how": "call"})  # calls are not set up: write instead
+        assert relay.sent[0] == "⏰ دوا" and "فات" in relay.sent[1] and relay.sent[2] == "⏰ دوا"
+        await r._due({**base, "how": "task", "text": "ابحث"})
+        assert r.jobs.get_nowait()["text"] == "ابحث"
+        r.journal.set("report_hour", "0")
+        await r._daily()
+        await r._daily()
+        assert len(r.journal.search("تقرير")) == 1 and relay.sent[-1].startswith("📋")
+    asyncio.run(go())
+
+
+def test_dashboard_sync_is_signed_and_runs_commands_once(tmp_path):
+    j, key, got, ran = Journal(":memory:"), load_key(tmp_path / "k"), [], []
+    j.add("you", "a")
+    p = None
+
+    def server(req):
+        pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(p.public))
+        pub.verify(base64.b64decode(req.headers["x-signature"]), f"sync.{req.headers['x-time']}.".encode() + req.content)
+        got.append(json.loads(req.content))
+        return httpx.Response(200, json={"commands": [{"id": 1, "type": "stop"}, {"id": 2, "type": "boom"}]})
+
+    def command(c):
+        ran.append(c["type"])
+        if c["type"] == "boom":
+            raise ValueError("x")
+    p = Panel("https://p.test/", key, j, lambda: {"laptop": False}, command)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(server)) as http:
+            await p.sync(http)
+            await p.sync(http)
+    asyncio.run(go())
+    assert ran == ["stop", "boom"] and got[0]["log"][0]["title"] == "a" and got[1]["done"] == 2
+    assert [x["kind"] for x in got[1]["log"]] == ["error"]
+    assert load_key(tmp_path / "k").private_bytes_raw() == key.private_bytes_raw()
+    body, sig = p.link().split("?t=")[1].split(".")
+    pad = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    key.public_key().verify(pad(sig), b"login." + body.encode())
+    assert 0 < json.loads(pad(body))["exp"] - time.time() <= 600
