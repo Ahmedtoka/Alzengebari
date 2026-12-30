@@ -24,6 +24,7 @@ import dev.agentring.app.call.CallInfo
 import dev.agentring.app.call.CallUi
 import dev.agentring.app.ui.AgentringTheme
 import dev.agentring.app.ui.CallScreen
+import dev.agentring.core.shownName
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -36,7 +37,7 @@ class CallScreenTest {
     @get:Rule
     val rule = createComposeRule()
 
-    private val info = CallInfo("call_1", "الزنجباري", "كلام طويل جدًا عن نتيجة الشغل اللي طلبته. ".repeat(12), urgent = true, expiresAt = 0)
+    private val info = CallInfo("call_1", shownName("الزنجباري"), "كلام طويل جدًا عن نتيجة الشغل اللي طلبته. ".repeat(12), urgent = true, expiresAt = 0)
 
     private fun shot(name: String) {
         val dir = InstrumentationRegistry.getInstrumentation().targetContext.filesDir

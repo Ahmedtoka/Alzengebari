@@ -479,6 +479,28 @@ def test_reports_are_fixed_commands(tmp_path):
     assert not reports.load({})
 
 
+def test_the_question_is_asked_again_when_the_voice_skips_it(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from alzengebari_runner import phone
+    monkeypatch.setattr(phone, "ASK_WITHIN", 0.3)
+
+    async def go():
+        p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        s = p.session = SimpleNamespace(done=asyncio.Event(), transcript=[], partial={"agent": "", "user": ""}, _user_speech=[], notes=[])
+
+        def notify(text, **k):
+            s.notes.append(text)
+            if len(s.notes) == 1:  # they spoke before the question, and the voice took it for a no
+                s._user_speech.append((__import__("time").time(), 0, "ماني موافق"))
+                s.transcript.append(("agent", "تمام، مش هبدأ."))
+            else:
+                s.transcript.append(("agent", "موافق أبدأ؟"))
+                asyncio.get_running_loop().call_later(0.2, lambda: s._user_speech.append((__import__("time").time(), 0, "موافق")))
+        s.notify = notify
+        return await asyncio.wait_for(p.consent("شوف الملفات"), 5), len(s.notes)
+    assert asyncio.run(go()) == (True, 2)
+
+
 def test_a_yes_said_in_a_call_starts_laptop_work(tmp_path):
     from types import SimpleNamespace
     from alzengebari_runner.policy import START_WORK

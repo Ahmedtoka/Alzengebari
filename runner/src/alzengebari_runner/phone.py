@@ -31,8 +31,10 @@ STARTED = ("Started. The result will arrive as a note. Tell the user you are on 
            "that you will ask for their go-ahead in a few seconds, so they should stay on the line.")
 # Sent when work is held for the user's yes. Their answer is judged from what they said, by word lists, never by the voice model.
 CONSENT = ("(The work has not started: it needs the user's yes. The request is: «{what}». Say in one short sentence what will be done, then ask exactly: "
-           "«موافق أبدأ؟». Then wait. Once they say yes it starts by itself: do not call a tool for it. They can also tap in الرسايل.)")
+           "«موافق أبدأ؟». Always ask it, even if they already said yes or no: only an answer after the question counts, and it is not yours to judge, so "
+           "never say yourself that they refused or that the work will not start. Then wait. Once they say yes it starts by itself: do not call a tool for it. They can also tap in الرسايل.)")
 UNCLEAR = "(That was not a clear yes, so the work has not started. Answer them if they asked something, then ask again exactly: «موافق أبدأ؟».)"
+ASK_WITHIN = 10  # seconds for the voice to ask the question
 _MORE_YES = re.compile(r"(?<!\w)(?:موافقة|موافقه|أوافق|اوافق|ابدأ|إبدأ|ابدا|ابدئي|ابدأي|يلا|اتفضل|اتفضلي|آه|اه|أه|أيوا|ايوا|كمل|كمّل|نفذ|نفّذ|اشتغل|شغال)(?!\w)")
 _PADDING = re.compile(r"(?<!\w)(?:يا\s+(?:باشا|حبيبي|ريس|معلم|زنجباري)|على طول|دلوقتي|بقى|بقي|خلاص|الشغل)(?!\w)")
 
@@ -123,10 +125,17 @@ class Phone:
             turns = len(s.transcript)
             s.notify(note, respond=True)
             # Only what is said after the question itself counts, not a "تمام" to something before it.
+            sent, asked_aloud = time.time(), True
             while not any("موافق أبدأ" in t for who, t in [*s.transcript[turns:], ("agent", s.partial["agent"])] if who == "agent"):
                 if s.done.is_set():
                     return None
+                if time.time() - sent > ASK_WITHIN:
+                    asked_aloud = False
+                    break
                 await asyncio.sleep(0.1)
+            if not asked_aloud:  # the voice went on with something else, such as an answer given too early
+                log.info("the question was not asked aloud; asking again")
+                continue
             asked = time.time()
             said = lambda: "".join(t for at, _, t in s._user_speech if at > asked).strip()  # noqa: E731
             while not said():

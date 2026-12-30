@@ -27,28 +27,35 @@ function toast(text) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').className = ''; }, 3500);
 }
 async function send(body, done) {
-  try { await api('command', body); toast(alive() ? done : 'اتحفظ. هيتنفّذ أول ما الزنجباري يتصل.'); setTimeout(refresh, 5000); return true; }
-  catch { toast('ما وصلتش. جرّب تاني.'); return false; }
+  try { await api('command', body); toast(alive() ? done : 'Saved. It will run as soon as Alzengebari connects.'); setTimeout(refresh, 5000); return true; }
+  catch { toast('Not sent. Try again.'); return false; }
 }
 const alive = () => info && info.seen && info.now - info.seen < 90;
-const fmt = (ts, o) => new Intl.DateTimeFormat('ar-EG-u-nu-latn', o).format(new Date(ts));
-const clock = ts => fmt(ts, {hour: 'numeric', minute: '2-digit'});
+const fmt = (ts, o) => new Intl.DateTimeFormat('en-GB', o).format(new Date(ts));
+const clock = ts => fmt(ts, {hour: 'numeric', minute: '2-digit', hour12: true});
 const dayName = ts => fmt(ts, {weekday: 'long', day: 'numeric', month: 'long'});
 
-const STEPS = {Read: 'قرا ملف', Write: 'كتب ملف', Edit: 'عدّل ملف', Bash: 'شغّل أمر', WebSearch: 'بحث على النت', WebFetch: 'فتح صفحة',
-  remember: 'حفظ معلومة', forget: 'مسح معلومة', search_log: 'رجع لليوميات', remind: 'حدد ميعاد', list_reminders: 'شاف المواعيد',
-  cancel_reminder: 'لغى ميعاد', run_on_laptop: 'بعت شغل للاب توب', call_me: 'رن عليك', send_file: 'بعتلك ملف', Glob: 'دوّر على ملفات', Grep: 'دوّر جوه الملفات', ToolSearch: 'جهّز أداة'};
-const RESULT = {ask: ' (سأل الأول)', deny: ' (ممنوع)'};
+const STEPS = {Read: 'Read a file', Write: 'Wrote a file', Edit: 'Edited a file', Bash: 'Ran a command', WebSearch: 'Searched the web', WebFetch: 'Opened a page',
+  remember: 'Saved a fact', forget: 'Forgot a fact', search_log: 'Looked in the log', remind: 'Set a reminder', list_reminders: 'Checked the reminders',
+  cancel_reminder: 'Cancelled a reminder', run_on_laptop: 'Sent work to the laptop', call_me: 'Called you', send_file: 'Sent you a file', Glob: 'Looked for files', Grep: 'Searched in files', ToolSearch: 'Got a tool ready', last_chat: 'Read the last chat', live_report: 'Read a live report'};
+const RESULT = {ask: ' (asked first)', deny: ' (not allowed)'};
+// The assistant writes its log in Arabic, the language of the conversation; its titles are shown in English.
+const TITLES = [[/^مكالمة (\d+) ثانية$/, 'Call, $1 seconds'], [/^مكالمة ما اتردش عليها$/, 'Missed call'], [/^وافقت: /, 'Approved: '], [/^اترفض أو وقته خلص: /, 'Refused or expired: '],
+  [/^وافقت بصوتك: /, 'Approved aloud: '], [/^نتيجة: /, 'Result: '], [/^تقرير /, 'Report '], [/^من الداش بورد: /, 'From the dashboard: '], [/^ملف منك: /, 'File from you: '], [/^ملف اتبعتلك: /, 'File sent to you: '],
+  [/^شغل مستني اللاب توب$/, 'Work waiting for the laptop'], [/^اللاب توب اتوصّل$/, 'Laptop connected'], [/^اللاب توب فصل$/, 'Laptop disconnected'], [/^حفظ معلومة$/, 'Saved a fact'], [/^مسح معلومة$/, 'Forgot a fact'],
+  [/^جه ميعاد مكالمة$/, 'Time for a call'], [/^جه ميعاد شغل$/, 'Time for some work'], [/^جه ميعاد$/, 'Reminder'],
+  [/يبدأ شغل على اللاب توب$/, 'start work on the laptop'], [/يشغّل أمر على جهازك \(الأمر يقدر يوصل لأي حاجة عليه\)$/, 'run a command on your computer (it can reach anything there)'],
+  [/يفتح صفحة على الإنترنت$/, 'open a web page'], [/يحدد شغل يتعمل لوحده في ميعاد$/, 'schedule work to run by itself'], [/يحفظ معلومة في الذاكرة$/, 'save a fact in memory'], [/يعدّل ملف إعدادات$/, 'edit a settings file'], [/يستبدل ملف موجود بالكامل$/, 'replace a whole file']];
 function title(r) {
-  if (r.kind !== 'action') return r.title;
+  if (r.kind !== 'action') return TITLES.reduce((t, [a, b]) => t.replace(a, b), r.title);
   const m = r.title.match(/^(اللاب توب: )?(\w+) \((\w+)\)$/);
-  return m ? (m[1] || '') + (STEPS[m[2]] || m[2]) + (RESULT[m[3]] || '') : r.title;
+  return m ? (m[1] ? 'Laptop: ' : '') + (STEPS[m[2]] || m[2]) + (RESULT[m[3]] || '') : r.title;
 }
 function entry(r) {
   const chat = r.kind === 'you' || r.kind === 'answer', long = !chat && r.detail.length > 160;
   const body = chat ? el('div', {className: 'body', dir: 'auto'}, r.detail || r.title)
-    : long ? el('details', {className: 'body', dir: 'auto'}, el('summary', {}, el('b', {}, title(r))), r.detail)
-    : el('div', {className: 'body', dir: 'auto'}, el('b', {}, title(r)), r.detail ? '\n' + r.detail : '');
+    : long ? el('details', {className: 'body'}, el('summary', {}, el('b', {}, title(r))), el('div', {dir: 'auto'}, r.detail))
+    : el('div', {className: 'body'}, el('b', {}, title(r)), r.detail ? el('div', {dir: 'auto'}, r.detail) : null);
   return el('li', {className: (chat ? '' : r.kind === 'report' ? '' : 'step ') + r.kind}, el('time', {dateTime: new Date(r.ts).toISOString()}, clock(r.ts)), body);
 }
 function thread(list) {
@@ -60,53 +67,53 @@ function thread(list) {
   }
   return out;
 }
-const FILTERS = [['', 'الكل'], ['you,answer', 'الكلام'], ['call', 'المكالمات'], ['file', 'الملفات'], ['action,laptop', 'الشغل'], ['approval', 'الموافقات'], ['error', 'المشاكل']];
+const FILTERS = [['', 'All'], ['you,answer', 'Chat'], ['call', 'Calls'], ['file', 'Files'], ['action,laptop', 'Work'], ['approval', 'Approvals'], ['error', 'Problems']];
 async function load(more) {
   const p = new URLSearchParams({kinds: view === 'reports' ? 'report' : filter, q: view === 'reports' ? '' : words});
   if (more && rows.length) p.set('before', rows.at(-1).id);
   const got = await api('log?' + p);
   rows = more ? rows.concat(got) : got; ended = got.length < 100;
 }
-const older = () => ended ? null : el('p', {className: 'row'}, el('button', {onclick: async () => { await load(true); draw(); }}, 'هات الأقدم'));
+const older = () => ended ? null : el('p', {className: 'row'}, el('button', {onclick: async () => { await load(true); draw(); }}, 'Show older'));
 
 const views = {
   day() {
-    const box = el('input', {type: 'search', value: words, placeholder: 'دوّر في كل اللي حصل', className: 'grow', 'aria-label': 'بحث'});
-    return [el('form', {className: 'row filters', onsubmit: async e => { e.preventDefault(); words = box.value; await load(); draw(); }}, box, el('button', {}, 'دوّر')),
+    const box = el('input', {dir: 'auto', type: 'search', value: words, placeholder: 'Search everything that happened', className: 'grow', 'aria-label': 'Search'});
+    return [el('form', {className: 'row filters', onsubmit: async e => { e.preventDefault(); words = box.value; await load(); draw(); }}, box, el('button', {}, 'Search')),
       el('div', {className: 'row filters chips'}, ...FILTERS.map(([k, t]) => el('button', {'aria-pressed': String(k === filter), onclick: async () => { filter = k; await load(); draw(); }}, t))),
-      ...(rows.length ? thread(rows) : [el('p', {className: 'empty'}, words || filter ? 'مفيش حاجة بالوصف ده.' : 'لسه مفيش حاجة مسجلة. ابعت أول طلب من تحت.')]), older()];
+      ...(rows.length ? thread(rows) : [el('p', {className: 'empty'}, words || filter ? 'Nothing matches.' : 'Nothing here yet. Send your first request below.')]), older()];
   },
   memory() {
-    const t = el('input', {required: true, maxLength: 500, className: 'grow', placeholder: 'مثلًا: اجتماع الفريق كل حد الساعة 11', 'aria-label': 'معلومة جديدة'});
-    return [el('h2', {}, 'اللي يعرفه عنك'), el('p', {className: 'lead'}, 'بيراجع المعلومات دي قبل كل رد وكل مكالمة. امسح أي حاجة غلط أو قديمة. ما تكتبش هنا باسوردات.'),
-      el('form', {className: 'row filters', onsubmit: async e => { e.preventDefault(); if (await send({type: 'remember', text: t.value}, 'هيفتكرها')) t.value = ''; }}, t, el('button', {className: 'solid'}, 'احفظ')),
+    const t = el('input', {dir: 'auto', required: true, maxLength: 500, className: 'grow', placeholder: 'For example: team meeting every Sunday at 11', 'aria-label': 'New fact'});
+    return [el('h2', {}, 'What it knows about you'), el('p', {className: 'lead'}, 'It reads these before every reply and call. Remove anything wrong or out of date. Never write passwords here.'),
+      el('form', {className: 'row filters', onsubmit: async e => { e.preventDefault(); if (await send({type: 'remember', text: t.value}, 'It will remember')) t.value = ''; }}, t, el('button', {className: 'solid'}, 'Save')),
       info.facts.length ? el('ul', {className: 'list'}, ...info.facts.map(f => el('li', {}, el('div', {dir: 'auto'}, f.text),
-        el('button', {className: 'text', onclick: e => { e.target.disabled = true; send({type: 'forget', target: f.id}, 'اتمسحت'); }}, 'امسح')))) : el('p', {className: 'empty'}, 'لسه ما يعرفش حاجة عنك. ضيف أول معلومة، أو قولها له في الشات.')];
+        el('button', {className: 'text', onclick: e => { e.target.disabled = true; send({type: 'forget', target: f.id}, 'Removed'); }}, 'Remove')))) : el('p', {className: 'empty'}, 'It knows nothing about you yet. Add the first fact, or tell it in the chat.')];
   },
   dates() {
-    const HOW = {message: 'رسالة', call: 'مكالمة', task: 'ينفّذ شغل'}, REP = {'': 'مرة واحدة', daily: 'كل يوم', weekly: 'كل أسبوع'};
-    const at = el('input', {type: 'datetime-local', required: true, 'aria-label': 'الميعاد'}), t = el('input', {required: true, maxLength: 1000, className: 'grow', placeholder: 'يفكرك بإيه؟ أو يعمل إيه؟', 'aria-label': 'النص'});
-    const how = el('select', {'aria-label': 'الطريقة'}, ...Object.entries(HOW).map(([v, x]) => el('option', {value: v}, x))), rep = el('select', {'aria-label': 'التكرار'}, ...Object.entries(REP).map(([v, x]) => el('option', {value: v}, x)));
-    return [el('h2', {}, 'المواعيد الجاية'), el('p', {className: 'lead'}, 'في الميعاد هيبعتلك رسالة، أو يرن عليك، أو يعمل الشغل ويرد بالنتيجة.'),
-      el('form', {className: 'row filters', onsubmit: async e => { e.preventDefault(); if (await send({type: 'remind', at: at.value, text: t.value, how: how.value, repeat: rep.value}, 'الميعاد اتحدد')) t.value = ''; }}, t, at, how, rep, el('button', {className: 'solid'}, 'حدد الميعاد')),
-      info.reminders.length ? el('ul', {className: 'list'}, ...info.reminders.map(r => el('li', {}, el('div', {dir: 'auto'}, r.text, el('small', {}, `${dayName(r.due * 1000)}، ${clock(r.due * 1000)}، ${HOW[r.how]}، ${REP[r.repeat]}`)),
-        el('button', {className: 'text', onclick: e => { e.target.disabled = true; send({type: 'cancel_reminder', target: r.id}, 'اتلغى'); }}, 'الغي')))) : el('p', {className: 'empty'}, 'مفيش مواعيد. حدد واحد من فوق، أو قوله: «فكرني بكرة الساعة 10».')];
+    const HOW = {message: 'Message', call: 'Call', task: 'Do some work'}, REP = {'': 'Once', daily: 'Every day', weekly: 'Every week'};
+    const at = el('input', {type: 'datetime-local', required: true, 'aria-label': 'When'}), t = el('input', {dir: 'auto', required: true, maxLength: 1000, className: 'grow', placeholder: 'Remind you of what, or do what?', 'aria-label': 'Text'});
+    const how = el('select', {'aria-label': 'How'}, ...Object.entries(HOW).map(([v, x]) => el('option', {value: v}, x))), rep = el('select', {'aria-label': 'Repeat'}, ...Object.entries(REP).map(([v, x]) => el('option', {value: v}, x)));
+    return [el('h2', {}, 'Coming up'), el('p', {className: 'lead'}, 'When the time comes it messages you, calls you, or does the work and sends the result.'),
+      el('form', {className: 'row filters', onsubmit: async e => { e.preventDefault(); if (await send({type: 'remind', at: at.value, text: t.value, how: how.value, repeat: rep.value}, 'Reminder set')) t.value = ''; }}, t, at, how, rep, el('button', {className: 'solid'}, 'Set reminder')),
+      info.reminders.length ? el('ul', {className: 'list'}, ...info.reminders.map(r => el('li', {}, el('div', {dir: 'auto'}, r.text, el('small', {}, `${dayName(r.due * 1000)}, ${clock(r.due * 1000)}, ${HOW[r.how]}, ${REP[r.repeat]}`)),
+        el('button', {className: 'text', onclick: e => { e.target.disabled = true; send({type: 'cancel_reminder', target: r.id}, 'Cancelled'); }}, 'Cancel')))) : el('p', {className: 'empty'}, 'No reminders. Set one above, or ask in the chat: “Remind me tomorrow at 10”.')];
   },
-  reports: () => [el('h2', {}, 'التقارير اليومية'), el('p', {className: 'lead'}, 'كل يوم بيكتب ملخص للي اتعمل واللي ناقص.'), ...(rows.length ? thread(rows) : [el('p', {className: 'empty'}, 'أول تقرير هيظهر هنا بعد ميعاد التقرير اليومي.')]), older()],
+  reports: () => [el('h2', {}, 'Daily reports'), el('p', {className: 'lead'}, 'Every day it writes up what got done and what is left.'), ...(rows.length ? thread(rows) : [el('p', {className: 'empty'}, 'The first report shows up here after the daily report time.')]), older()],
   control() {
     const s = info.status || {}, row = (h, p, c) => el('div', {className: 'setting'}, el('div', {}, el('b', {}, h), el('p', {}, p)), c);
-    const pick = (key, value, opts, label) => el('select', {'aria-label': label, onchange: e => send({type: 'setting', key, value: e.target.value}, 'اتغيّر')}, ...opts.map(([v, t]) => el('option', {value: v, selected: v === value}, t)));
-    return [el('h2', {}, 'التحكم'),
-      row('وقّف الشغل الحالي', 'بيوقف أي طلب شغال وأي شغل على اللاب توب. اللي خلص بيفضل زي ما هو.', el('button', {className: 'danger', onclick: () => send({type: 'stop'}, 'بيوقف')}, 'وقّف')),
-      row('كلمني دلوقتي', s.calls ? 'هيرن على موبايلك.' : 'المكالمات مش متظبطة.', el('button', {disabled: !s.calls, onclick: () => send({type: 'call', text: 'طلبت مكالمة من الداش بورد'}, 'هيرن عليك')}, 'رن عليا')),
-      row('إيقاف مؤقت', 'مش هينفّذ أي طلب جديد لحد ما تشغّله.', el('button', {'aria-pressed': String(!!s.paused), onclick: () => send({type: 'setting', key: 'paused', value: s.paused ? '' : '1'}, s.paused ? 'رجع يشتغل' : 'وقف مؤقتًا')}, s.paused ? 'شغّله تاني' : 'وقّفه مؤقتًا')),
-      row('طريقة التفكير', 'السريع للأسئلة اليومية. العميق أبطأ وأحسن في الشغل الصعب.', pick('model', s.model || '', [['', 'العادي'], ['fast', 'سريع'], ['smart', 'عميق']], 'طريقة التفكير')),
-      row('ميعاد التقرير اليومي', 'بيتبعت لك رسالة وبيتحفظ في التقارير.', pick('report_hour', s.report_hour || '22', [['off', 'من غير تقرير'], ...Array.from({length: 24}, (_, h) => [String(h), clock(new Date(2026, 0, 1, h).getTime())])], 'ميعاد التقرير')),
-      el('h3', {}, 'اللاب توب'), el('p', {className: 'lead'}, s.role === 'pc' ? 'الزنجباري شغال من اللاب توب نفسه دلوقتي، فلو اتقفل مش هيرد.' : s.laptop ? 'متوصّل وجاهز للشغل على مشاريعك.' : 'مقفول. الشغل اللي محتاجه بيستناه.'),
+    const pick = (key, value, opts, label) => el('select', {'aria-label': label, onchange: e => send({type: 'setting', key, value: e.target.value}, 'Changed')}, ...opts.map(([v, t]) => el('option', {value: v, selected: v === value}, t)));
+    return [el('h2', {}, 'Control'),
+      row('Stop current work', 'Stops any running request and any work on the laptop. What is already done stays.', el('button', {className: 'danger', onclick: () => send({type: 'stop'}, 'Stopping')}, 'Stop')),
+      row('Call me now', s.calls ? 'Rings your phone.' : 'Calls are not set up.', el('button', {disabled: !s.calls, onclick: () => send({type: 'call', text: 'طلبت مكالمة من الداش بورد'}, 'Calling you')}, 'Call me')),
+      row('Pause', 'Takes no new requests until you resume.', el('button', {'aria-pressed': String(!!s.paused), onclick: () => send({type: 'setting', key: 'paused', value: s.paused ? '' : '1'}, s.paused ? 'Resumed' : 'Paused')}, s.paused ? 'Resume' : 'Pause')),
+      row('Thinking', 'Fast suits everyday questions. Deep is slower and better at hard work.', pick('model', s.model || '', [['', 'Standard'], ['fast', 'Fast'], ['smart', 'Deep']], 'Thinking')),
+      row('Daily report time', 'Sent to you as a message and kept under Reports.', pick('report_hour', s.report_hour || '22', [['off', 'No report'], ...Array.from({length: 24}, (_, h) => [String(h), clock(new Date(2026, 0, 1, h).getTime())])], 'Report time')),
+      el('h3', {}, 'Laptop'), el('p', {className: 'lead'}, s.role === 'pc' ? 'Alzengebari is running on the laptop itself, so it cannot answer while the laptop is off.' : s.laptop ? 'Connected and ready to work on your projects.' : 'Off. Work that needs it will wait.'),
       s.folders && s.folders.length ? el('ul', {className: 'list'}, ...s.folders.map(f => el('li', {}, el('div', {dir: 'ltr'}, f)))) : null,
-      info.tasks.length ? el('ul', {className: 'list'}, ...info.tasks.map(t => el('li', {}, el('div', {dir: 'auto'}, t.text, el('small', {}, 'مستني اللاب توب')), el('button', {className: 'text', onclick: () => send({type: 'cancel_task', target: t.id}, 'اتلغى')}, 'الغي')))) : null,
-      el('h3', {}, 'الدخول'), row('اخرج من هنا', 'لو الجهاز ده مش بتاعك.', el('button', {onclick: async () => { await api('logout', {}); location.reload(); }}, 'اخرج')),
-      row('اخرج من كل الأجهزة', 'أي حد فاتح الداش بورد هيحتاج لينك جديد من موبايلك.', el('button', {className: 'danger', onclick: async () => { await api('logout', {all: true}); location.reload(); }}, 'اخرج من الكل'))];
+      info.tasks.length ? el('ul', {className: 'list'}, ...info.tasks.map(t => el('li', {}, el('div', {dir: 'auto'}, t.text, el('small', {}, 'Waiting for the laptop')), el('button', {className: 'text', onclick: () => send({type: 'cancel_task', target: t.id}, 'Cancelled')}, 'Cancel')))) : null,
+      el('h3', {}, 'Sign-in'), row('Sign out here', 'If this is not your device.', el('button', {onclick: async () => { await api('logout', {}); location.reload(); }}, 'Sign out')),
+      row('Sign out everywhere', 'Anyone with the dashboard open will need a new link from your phone.', el('button', {className: 'danger', onclick: async () => { await api('logout', {all: true}); location.reload(); }}, 'Sign out all'))];
   },
 };
 function draw() {
@@ -116,9 +123,9 @@ function draw() {
 function drawState() {
   const s = info.status, n = $('#state');
   n.className = alive() ? 'on' : 'off';
-  n.textContent = !s ? 'لسه ما اتصلش بالداش بورد' : !alive() ? `مش متصل من ${clock(info.seen * 1000)}`
-    : s.paused ? 'متوقف مؤقتًا' : s.in_call ? 'بيكلمك دلوقتي' : s.busy || s.laptop_busy ? 'شغال على طلبك'
-    : s.role === 'pc' ? 'صاحي على اللاب توب' : s.laptop ? 'صاحي، واللاب توب متوصّل' : 'صاحي، واللاب توب مقفول';
+  n.textContent = !s ? 'Not connected to the dashboard yet' : !alive() ? `Offline since ${clock(info.seen * 1000)}`
+    : s.paused ? 'Paused' : s.in_call ? 'On a call with you' : s.busy || s.laptop_busy ? 'Working on your request'
+    : s.role === 'pc' ? 'Awake on the laptop' : s.laptop ? 'Awake, laptop connected' : 'Awake, laptop off';
 }
 const typing = () => main.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
 async function refresh() {
@@ -132,7 +139,7 @@ async function refresh() {
       else if (view === 'day') changed = false;
     }
     if (changed && !typing()) draw();
-  } catch (e) { if (e.message !== 'signed out') { $('#state').className = 'off'; $('#state').textContent = 'مفيش اتصال بالداش بورد'; } }
+  } catch (e) { if (e.message !== 'signed out') { $('#state').className = 'off'; $('#state').textContent = 'No connection to the dashboard'; } }
 }
 async function go() {
   view = views[location.hash.slice(1)] ? location.hash.slice(1) : 'day';
@@ -142,7 +149,7 @@ async function go() {
 addEventListener('hashchange', go);
 $('#say').addEventListener('submit', async e => {
   e.preventDefault(); const t = $('#words');
-  if (t.value.trim() && await send({type: 'ask', text: t.value}, 'وصلته، والرد هيظهر هنا وعلى موبايلك')) { t.value = ''; }
+  if (t.value.trim() && await send({type: 'ask', text: t.value}, 'Got it. The reply will show here and on your phone')) { t.value = ''; }
 });
 $('#words').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); $('#say').requestSubmit(); } });
-(async () => { info = await api('overview'); drawState(); await go(); setInterval(() => { if (!document.hidden) refresh(); }, 4000); })().catch(() => { $('#state').textContent = 'الداش بورد مش بيرد. حدّث الصفحة.'; });
+(async () => { info = await api('overview'); drawState(); await go(); setInterval(() => { if (!document.hidden) refresh(); }, 4000); })().catch(() => { $('#state').textContent = 'The dashboard is not responding. Reload the page.'; });

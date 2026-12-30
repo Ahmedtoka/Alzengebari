@@ -117,8 +117,11 @@ fun MessagesScreen(pairing: Pairing) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
             ) {
                 items(messages.asReversed(), key = { it.msgId }) { m ->
-                    Bubble(m, showRead = m.msgId == lastReadByAgent)
-                    if (Approval.isCard(m)) ApprovalActions(m, messages)
+                    // One child per item: a reversed list would put the buttons above their message.
+                    Column {
+                        Bubble(m, showRead = m.msgId == lastReadByAgent)
+                        if (Approval.isCard(m)) ApprovalActions(m, messages)
+                    }
                 }
             }
         }
@@ -204,7 +207,7 @@ private fun ApprovalActions(card: Message, messages: List<Message>) {
     val answer = Approval.answer(card, messages)
     if (answer != null || Approval.expired(card, now)) {
         Text(
-            stringResource(if (answer == null) R.string.approval_expired else R.string.approval_answered, answer.orEmpty()),
+            stringResource(if (answer == null) R.string.approval_expired else R.string.approval_answered, stringResource(if (answer == Approval.YES) R.string.approval_yes else R.string.approval_no)),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -249,16 +252,16 @@ private fun ApprovalActions(card: Message, messages: List<Message>) {
     }
 }
 
-/** Arabic time label, whatever the phone's language. */
+/** English time label, like the rest of the interface, whatever the phone's language. */
 private fun messageTime(at: Long, now: Long = System.currentTimeMillis()): String {
     val zone = java.time.ZoneId.systemDefault()
     val t = java.time.Instant.ofEpochMilli(at).atZone(zone)
-    val clock = "%d:%02d %s".format(java.util.Locale.US, (t.hour + 11) % 12 + 1, t.minute, if (t.hour < 12) "ص" else "م")
+    val clock = "%d:%02d %s".format(java.util.Locale.US, (t.hour + 11) % 12 + 1, t.minute, if (t.hour < 12) "AM" else "PM")
     val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     return when {
-        now - at < 60_000 -> "دلوقتي"
+        now - at < 60_000 -> "Now"
         t.toLocalDate() == today -> clock
-        t.toLocalDate() == today.minusDays(1) -> "امبارح $clock"
+        t.toLocalDate() == today.minusDays(1) -> "Yesterday $clock"
         else -> "${t.dayOfMonth}/${t.monthValue} $clock"
     }
 }

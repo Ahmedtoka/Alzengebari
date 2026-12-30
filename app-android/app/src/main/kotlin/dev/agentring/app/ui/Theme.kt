@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import dev.agentring.app.R
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -99,14 +100,14 @@ private val Alexandria = FontFamily(
 )
 
 private fun Typography.inAlexandria() = copy(
-    displayLarge = displayLarge.copy(fontFamily = Alexandria), displayMedium = displayMedium.copy(fontFamily = Alexandria),
-    displaySmall = displaySmall.copy(fontFamily = Alexandria), headlineLarge = headlineLarge.copy(fontFamily = Alexandria),
-    headlineMedium = headlineMedium.copy(fontFamily = Alexandria), headlineSmall = headlineSmall.copy(fontFamily = Alexandria),
-    titleLarge = titleLarge.copy(fontFamily = Alexandria), titleMedium = titleMedium.copy(fontFamily = Alexandria),
-    titleSmall = titleSmall.copy(fontFamily = Alexandria), bodyLarge = bodyLarge.copy(fontFamily = Alexandria),
-    bodyMedium = bodyMedium.copy(fontFamily = Alexandria), bodySmall = bodySmall.copy(fontFamily = Alexandria),
-    labelLarge = labelLarge.copy(fontFamily = Alexandria), labelMedium = labelMedium.copy(fontFamily = Alexandria),
-    labelSmall = labelSmall.copy(fontFamily = Alexandria),
+    displayLarge = displayLarge.copy(fontFamily = Alexandria, textDirection = TextDirection.Content), displayMedium = displayMedium.copy(fontFamily = Alexandria, textDirection = TextDirection.Content),
+    displaySmall = displaySmall.copy(fontFamily = Alexandria, textDirection = TextDirection.Content), headlineLarge = headlineLarge.copy(fontFamily = Alexandria, textDirection = TextDirection.Content),
+    headlineMedium = headlineMedium.copy(fontFamily = Alexandria, textDirection = TextDirection.Content), headlineSmall = headlineSmall.copy(fontFamily = Alexandria, textDirection = TextDirection.Content),
+    titleLarge = titleLarge.copy(fontFamily = Alexandria, textDirection = TextDirection.Content), titleMedium = titleMedium.copy(fontFamily = Alexandria, textDirection = TextDirection.Content),
+    titleSmall = titleSmall.copy(fontFamily = Alexandria, textDirection = TextDirection.Content), bodyLarge = bodyLarge.copy(fontFamily = Alexandria, textDirection = TextDirection.Content),
+    bodyMedium = bodyMedium.copy(fontFamily = Alexandria, textDirection = TextDirection.Content), bodySmall = bodySmall.copy(fontFamily = Alexandria, textDirection = TextDirection.Content),
+    labelLarge = labelLarge.copy(fontFamily = Alexandria, textDirection = TextDirection.Content), labelMedium = labelMedium.copy(fontFamily = Alexandria, textDirection = TextDirection.Content),
+    labelSmall = labelSmall.copy(fontFamily = Alexandria, textDirection = TextDirection.Content),
 )
 
 private val Type = Typography().inAlexandria().let { t ->
@@ -136,8 +137,8 @@ val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, l
 fun AgentringTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     CompositionLocalProvider(LocalStatusColors provides if (dark) DarkStatus else LightStatus,
-        // The app speaks Arabic only, so it is right-to-left whatever the phone's language.
-        LocalLayoutDirection provides LayoutDirection.Rtl,
+        // The interface is in English whatever the phone's language; each text still follows its own direction.
+        LocalLayoutDirection provides LayoutDirection.Ltr,
     ) {
         MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, shapes = AppShapes, content = content)
     }

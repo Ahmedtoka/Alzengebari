@@ -11,7 +11,7 @@ rings them, connected to Claude, which carries out what they send and reports ba
 | Relay and calls | Hostinger VPS, `alzengebari.arenahere.com` | user |
 | Dashboard and its data | Cloudways, Laravel app, `panel-alzengebari.arenahere.com` | user (server), builder (address) |
 | Base | Fork of agentring (Apache-2.0), see [NOTICE.md](../NOTICE.md) | builder, proposed to the user |
-| App language | Arabic only, right-to-left | builder |
+| Interface language | English, left-to-right; the chat and the calls stay in Egyptian Arabic | user |
 | Voice | ElevenLabs Agents, on the account the user already has. The call runs on the PC, inside the runner | user |
 | WhatsApp | Android share sheet in both directions | builder, proposed to the user |
 | Users | One user first; data kept separate per user from the start | builder, proposed to the user |

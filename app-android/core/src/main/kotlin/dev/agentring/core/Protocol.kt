@@ -30,10 +30,10 @@ data class QrPayload(
             val p = try {
                 ProtocolJson.decodeFromString<QrPayload>(raw.trim())
             } catch (e: Exception) {
-                throw IllegalArgumentException("ده مش كود ربط الزنجباري")
+                throw IllegalArgumentException("This is not an Alzengebari pairing code")
             }
-            require(p.v == 1) { "الكود ده محتاج نسخة أحدث من التطبيق" }
-            require(p.pairingToken.startsWith("pt_")) { "كود الربط مش صحيح" }
+            require(p.v == 1) { "This code needs a newer version of the app" }
+            require(p.pairingToken.startsWith("pt_")) { "The pairing code is not valid" }
             RelayUrlPolicy.check(p.relayUrl)
             return p
         }

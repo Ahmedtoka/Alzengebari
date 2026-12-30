@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -14,16 +14,16 @@
 <div class="kanga" aria-hidden="true"></div>
 <header class="top">
 <a class="brand" href="#day" lang="en" dir="ltr"><img src="/mark.svg" alt="" width="40" height="40"><span>Alzengebari</span></a>
-<p id="state" role="status">بنشوف حالته…</p>
+<p id="state" role="status">Checking…</p>
 </header>
-<nav aria-label="الأقسام">
-<a href="#day">اليوميات</a><a href="#memory">الذاكرة</a><a href="#dates">المواعيد</a><a href="#reports">التقارير</a><a href="#control">التحكم</a>
+<nav aria-label="Sections">
+<a href="#day">Activity</a><a href="#memory">Memory</a><a href="#dates">Reminders</a><a href="#reports">Reports</a><a href="#control">Control</a>
 </nav>
 <main id="main" tabindex="-1"></main>
 <form id="say" autocomplete="off">
-<label for="words" class="hide">رسالة للزنجباري</label>
-<textarea id="words" rows="1" maxlength="4000" placeholder="اطلب من الزنجباري…" required></textarea>
-<button class="solid">ابعت</button>
+<label for="words" class="hide">Message to Alzengebari</label>
+<textarea id="words" dir="auto" rows="1" maxlength="4000" placeholder="Ask Alzengebari…" required></textarea>
+<button class="solid">Send</button>
 </form>
 <div id="toast" role="alert"></div>
 </body>

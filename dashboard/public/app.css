@@ -43,7 +43,7 @@ time{color:var(--quiet);font-size:.825rem;padding-top:.3rem;font-variant-numeric
 .body{white-space:pre-wrap;overflow-wrap:anywhere;max-width:68ch}
 .you .body{background:#0A4F4A;color:#fff;border-radius:16px 4px 16px 16px;padding:.6rem 1rem;justify-self:start}
 .answer .body,.report .body{background:var(--sail);border-radius:4px 16px 16px 16px;padding:.6rem 1rem;justify-self:start}
-.step .body{color:var(--quiet);font-size:.9rem;border-inline-start:3px solid var(--line);padding-inline-start:.8rem}
+.step .body{justify-self:start;color:var(--quiet);font-size:.9rem;border-inline-start:3px solid var(--line);padding-inline-start:.8rem}
 .step b{font-weight:600;color:var(--ink)}
 .approval .body,.reminder .body{border-color:var(--brass)}
 .error .body{border-color:var(--bad)}

@@ -11,9 +11,9 @@ object RelayUrlPolicy {
         val uri = try {
             URI(url)
         } catch (e: Exception) {
-            throw IllegalArgumentException("عنوان السيرفر مش صحيح")
+            throw IllegalArgumentException("The server address is not valid")
         }
-        val host = uri.host ?: throw IllegalArgumentException("عنوان السيرفر مش صحيح")
+        val host = uri.host ?: throw IllegalArgumentException("The server address is not valid")
         when (uri.scheme) {
             "https" -> Unit
             "http" -> require(isPrivateHost(host)) { "The relay must use https:// (http is only allowed on a local network)" }

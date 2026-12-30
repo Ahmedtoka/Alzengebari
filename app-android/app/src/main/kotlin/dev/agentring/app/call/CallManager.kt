@@ -43,7 +43,7 @@ data class CallInfo(
     val expiresAt: Long,
 ) {
     companion object {
-        fun of(call: Call) = CallInfo(call.callId, call.agentName, call.reason.orEmpty(), call.priority == "urgent", expiresAt = 0)
+        fun of(call: Call) = CallInfo(call.callId, dev.agentring.core.shownName(call.agentName), call.reason.orEmpty(), call.priority == "urgent", expiresAt = 0)
     }
 }
 
@@ -136,7 +136,7 @@ class CallManager(private val context: Context) : TelecomBridge.Listener {
             Log.i(TAG, "ignoring expired invite ${invite.callId}")
             return
         }
-        val info = CallInfo(invite.callId, invite.agentName, invite.reason, invite.priority == "urgent", invite.expiresAt)
+        val info = CallInfo(invite.callId, dev.agentring.core.shownName(invite.agentName), invite.reason, invite.priority == "urgent", invite.expiresAt)
         synchronized(seen) {
             if (!seen.add(invite.callId)) return
             while (seen.size > 50) seen.remove(seen.first())

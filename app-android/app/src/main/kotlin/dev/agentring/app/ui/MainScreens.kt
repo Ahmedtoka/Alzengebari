@@ -247,14 +247,12 @@ private fun HomeScreen(pairing: Pairing, openMessages: () -> Unit) {
             }
 
             Column {
-                val dashboard = stringResource(R.string.ask_dashboard)
-                val today = stringResource(R.string.ask_today)
-                val dates = stringResource(R.string.ask_dates)
-                AskRow(stringResource(R.string.home_dashboard), !sending && !revoked, "ask_dashboard") { ask(dashboard) }
+                // The interface is in English; the conversation, and so what these send, is in Arabic.
+                AskRow(stringResource(R.string.home_dashboard), !sending && !revoked, "ask_dashboard") { ask("داش بورد") }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                AskRow(today, !sending && !revoked, "ask_today") { ask(today) }
+                AskRow(stringResource(R.string.ask_today), !sending && !revoked, "ask_today") { ask("إيه اللي اتعمل النهارده؟") }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                AskRow(dates, !sending && !revoked, "ask_dates") { ask(dates) }
+                AskRow(stringResource(R.string.ask_dates), !sending && !revoked, "ask_dates") { ask("إيه مواعيدي الجاية؟") }
             }
         }
     }

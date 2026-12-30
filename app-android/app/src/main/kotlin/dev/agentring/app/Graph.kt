@@ -58,7 +58,7 @@ object Graph {
             deviceId = res.deviceId,
             deviceJwt = res.deviceJwt,
             pushSecret = res.pushSecret,
-            agentName = res.agentName,
+            agentName = dev.agentring.core.shownName(res.agentName),
             pushConfig = res.pushConfig,
         )
         // In this order: whatever reads the pairing after the clear is the new one.

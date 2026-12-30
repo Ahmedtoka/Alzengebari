@@ -36,7 +36,7 @@ class PairingStore(context: Context) {
     val revoked: StateFlow<Boolean> = _revoked
 
     private fun load(): Pairing? = secrets.get(KEY_PAIRING)?.let {
-        runCatching { ProtocolJson.decodeFromString(Pairing.serializer(), it) }.getOrNull()
+        runCatching { ProtocolJson.decodeFromString(Pairing.serializer(), it).let { p -> p.copy(agentName = dev.agentring.core.shownName(p.agentName)) } }.getOrNull()
     }
 
     fun save(p: Pairing) {
