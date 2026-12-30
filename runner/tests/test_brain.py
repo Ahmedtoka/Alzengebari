@@ -895,3 +895,36 @@ def test_a_meeting_is_recorded_written_out_and_remembered(tmp_path, monkeypatch)
     ended, md, sent, logged, left, rec, waiting = asyncio.run(go())
     assert ended == "meeting_over" and "هنفتح فرع" in md and "متكلم 2: تمام" in md
     assert "📝" in sent[-1] and logged and not left and rec is None and ".md" in waiting  # the laptop gets it when it is on
+
+
+def test_every_chat_can_be_found_and_read_and_projects_are_read_only(tmp_path):
+    from alzengebari_runner.chats import find_chats, project_folders, read_chat
+    shop, mine = tmp_path / "htdocs" / "Shop" / "app", tmp_path / "work"
+    shop.mkdir(parents=True)
+    mine.mkdir()
+    (shop / "a.php").write_text("x")
+    (shop / ".env").write_text("x")
+    d = tmp_path / "chats" / "p"
+    d.mkdir(parents=True)
+    at = datetime.now().astimezone().isoformat()
+
+    def chat(name, cwd, title, *said):
+        rows = [{"type": "user" if i % 2 == 0 else "assistant", "cwd": str(cwd), "timestamp": at, "message": {"content": t}} for i, t in enumerate(said)]
+        (d / f"{name}.jsonl").write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in [*rows, {"aiTitle": title}]), "utf-8")
+    chat("one", "C:\\xampp\\htdocs\\Shop\\app", "الدفع", "عايز فوري", "عملت الربط مع فوري " + "sk-" + "a" * 30)
+    chat("two", Path.home(), "قديم", "كلام تاني")
+    home = tmp_path / "chats"
+    assert "one | Shop" in find_chats("shop", home) and "one | Shop" in find_chats("الدفع", home)
+    said = find_chats("الربط فوري", home)
+    assert "what was said" in said and "one |" in said and "two |" not in said
+    assert "No chat" in find_chats("مفيش كده", home)
+    assert "what was said" in find_chats("shop فوري", home) and "some of the words" in find_chats("shop zzz", home)
+    text = read_chat("one", "الربط", home)
+    assert "WHAT WAS SAID" in text and "عملت الربط" in text and "aaaaaa" not in text
+    assert "no chat" in read_chat("../one", home=home)
+    p = Policy([mine], read_only=[tmp_path / "htdocs" / "Shop"])
+    ask = lambda tool, f: p.decide(tool, {"file_path": str(f), "content": "x"}).kind
+    assert ask("Read", shop / "a.php") == "allow" and ask("Read", shop / ".env") == "deny"
+    assert ask("Write", shop / "new.php") == ask("Edit", shop / "a.php") == "deny" and ask("Write", mine / "n.txt") == "allow"
+    assert p.decide("mcp__phone__read_chat", {"id": "one"}).kind == "allow"
+    assert Path.home().resolve() not in project_folders(home)

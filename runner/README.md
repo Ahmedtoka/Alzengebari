@@ -85,4 +85,4 @@ Starting work on the laptop can be approved aloud: the voice asks «موافق �
 
 - **Meetings.** Say in a call that a meeting is starting. The voice says it is recording and is then disconnected; the call only records until someone says «خلصنا الميتينج» or hangs up. The recording is written out by ElevenLabs, summarised, sent as a message and kept in the `Meetings` folder, and the laptop opens a chat with it in the Claude app. The sound is deleted once its text is saved. Tell the people in the room that they are being recorded.
 - **Sheets.** A shared `.xlsx` file is also saved as one `.csv` per sheet, and can go along with work for the laptop.
-- **Projects.** The laptop can say which projects had Claude chats in the last days: names, times and chat titles only.
+- **Projects and chats.** The laptop can say which projects had Claude chats lately, find any chat by project, title or what was said in it, and tell what it holds. With `all_projects = true` in `runner.toml` it may also read the files of every such project; it can change files only in `folders`. Secret files stay closed.

@@ -28,7 +28,7 @@ SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*
                   for e in ("txt", "md", "csv", "xls", "xlsx", "html", "json", "log", "yml", "yaml", "ini", "conf"))]
 CALL_ME = "mcp__phone__call_me"
 LAST_CHAT = "mcp__phone__last_chat"
-PROJECTS = "mcp__phone__recent_projects"
+CHATS = ("mcp__phone__recent_projects", "mcp__phone__find_chats", "mcp__phone__read_chat")
 START_WORK = "يبدأ شغل على اللاب توب"  # the one step the user can also approve aloud in a call
 REPORT = "mcp__phone__live_report"
 _URL = re.compile(r"https?://[^\s\"'<>\\)\]}،؛]+")
@@ -49,7 +49,7 @@ def deny_rules() -> list[str]:
 
 
 class Policy:
-    def __init__(self, roots: list[Path], tools: list[str] = TOOLS):
+    def __init__(self, roots: list[Path], tools: list[str] = TOOLS, read_only: list[Path] | None = None):
         self.tools = tools
         self.known_urls: set[str] = set()
         self.reports: set[str] = set()
@@ -57,7 +57,8 @@ class Policy:
         self.outside = False
         if not roots:
             raise ValueError("at least one folder is needed")
-        self.roots = [r.resolve(strict=True) for r in roots]
+        self.writable = [r.resolve(strict=True) for r in roots]
+        self.roots = [*self.writable, *(r for x in read_only or [] if (r := x.resolve(strict=True)) not in self.writable)]
 
     def know(self, text: str) -> None:
         """Addresses the user sent or a web search returned: opening one tells nobody anything new."""
@@ -108,7 +109,7 @@ class Policy:
             return self._ask("يشغّل أمر على اللاب توب", f"{why}\n\nالأمر بالظبط:\n{command}" if why and command.strip() else command)
         if tool == REPORT:  # a fixed command the owner wrote down on this computer
             return Decision("allow") if args.get("name") in self.reports else Decision("deny", detail="no such report")
-        if tool == PROJECTS:  # names and times only
+        if tool in CHATS:  # the user's own chats on this computer, read only
             return Decision("allow")
         if tool == LAST_CHAT:
             return Decision("allow") if self._inside(args.get("folder")) else Decision("deny", detail="outside the allowed folders")
@@ -143,6 +144,8 @@ class Policy:
             return Decision("deny", detail="secret files are off limits")
         if tool == "Read":
             return Decision("allow")
+        if not any(p == r or r in p.parents for r in self.writable):
+            return Decision("deny", detail="this project is open for reading only; nothing in it may be changed")
         if self._hidden_dir(p):
             body = json.dumps({k: v for k, v in args.items() if k != "file_path"}, ensure_ascii=False, indent=1)
             return self._ask("يعدّل ملف إعدادات", f"{p}\n{body}")

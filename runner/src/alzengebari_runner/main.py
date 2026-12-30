@@ -595,7 +595,7 @@ async def serve_laptop(cfg: dict[str, Any]) -> None:
         await asyncio.to_thread(chats.meeting_chat, Path(cfg["folders"][0]) / "Meetings", name, data)
         log.info("a meeting was put in the Claude app")
     line.keep_chat = keep_chat
-    policy = Policy([Path(f) for f in cfg["folders"]])
+    policy = Policy([Path(f) for f in cfg["folders"]], read_only=await asyncio.to_thread(chats.project_folders) if cfg.get("all_projects") else None)
     agent = Agent(policy, line, cfg.get("model"), send=line.send_file, note=line.note, live=reports.load(cfg))
     await line.stay()
 
