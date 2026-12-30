@@ -14,6 +14,7 @@ from claude_agent_sdk import (ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, 
                               PermissionResultDeny, ResultMessage, create_sdk_mcp_server, tool)
 
 from . import mind, reports
+from .desk import Desk, make_sheet_tool
 from .chats import find_chats, last_chat, read_chat, recent_projects
 from .journal import Journal
 from .policy import Policy, deny_rules
@@ -48,7 +49,11 @@ When they ask about a meeting, find it there and answer from it.
 What you know about the user:
 {facts}"""
 LAPTOP = """- The user's projects and files are on their laptop, not here. Use run_on_laptop for them, passing the whole request. \
-The laptop is {state}. It can also read the user's last Claude chat on a project ("آخر شات"), find any of their Claude chats and say what is in it, read the files of all their projects (without changing them), say which projects they worked on in the last days, and get today's figures from the live systems the user set up there (who worked, orders, transfers). Everything else you do yourself, at once.
+The laptop is {state}. It can also read the user's last Claude chat on a project ("آخر شات"), find any of their Claude chats and say what is in it, read the files of all their projects (without changing them), say which projects they worked on in the last days, answer any question about their live systems for any period (sales, stock, clients, returns, attendance, transfers), \
+read their Outlook mail, find and read their Excel files, start a chat in their Claude app or write in one, and do coding work on a separate copy of a project. Everything else you do yourself, at once.
+- {know} holds notes the laptop keeps up to date: projects/ (where each project stands), latest/ (the last figures read from the systems, and new mail, with their time), and night reports. \
+When the laptop is off, or they only ask where a project stands or what was done at night, answer from there at once and say the note's time.
+- When they ask for a report as a file, make_sheet and send_file. Live figures for it come from the laptop, so pass the whole wish there.
 - Results you remember are old. When they ask for the latest, an update or how things stand, always get a new reading with run_on_laptop, \
 even if you have one from minutes ago. Answer from what you remember only if they ask what an earlier result said, or the laptop is off (then say its time)."""
 CHATS = """
@@ -57,7 +62,7 @@ continuing where a project stopped, call last_chat with the project's folder fir
 - When they ask which projects they are working on, use recent_projects. Name the projects and say in a few words what each is about.
 - When they ask about any chat, or what was done, said or decided on a project, use find_chats and then read_chat, and answer from it: what it was about, what was done, what is left, and its date. If several chats fit, take the latest and say which others there are. Never repeat a password or key found in a chat.
 - Their projects are open to you for reading only; you can change files only in: {writable}.
-- When they ask how things stand now on a live system, use live_report if it is there and one fits. Never reach a live system another way. Its answer starts with the time it was read, so never run a command for the time. \
+- When they ask how things stand now on a live system, use live_report if it is there and one fits. Otherwise use query_system if you have it. Never reach a live system another way. Its answer starts with the time it was read, so never run a command for the time. \
 If a report covers a project's latest changes, use it for that and run no command: a command would keep them waiting for a tap."""
 CAN_CALL = "- When the user asks you to call or ring them, use call_me once. Otherwise answer in writing."
 CANNOT_CALL = "- You cannot make phone calls yet: the ElevenLabs key is missing. If asked to call, say so."
@@ -81,10 +86,10 @@ class Agent:
                  send: Callable[[Path, str], Awaitable[None]] | None = None, *, where: str = "on their own Windows PC",
                  journal: Journal | None = None, laptop: Callable[[str], str] | None = None,
                  laptop_on: Callable[[], bool] = lambda: False, note: Callable[[str, str, str], Any] | None = None,
-                 live: dict[str, reports.Report] | None = None):
+                 live: dict[str, reports.Report] | None = None, desk: Desk | None = None):
         """`ring` starts a call to the user and says whether it could; None: calls are not set up."""
         self.where, self.journal, self.laptop, self.laptop_on = where, journal, laptop, laptop_on
-        self.live = live or {}
+        self.live, self.desk = live or {}, desk
         policy.reports = set(self.live)
         self.note = note or (journal.add if journal else lambda kind, title, detail: None)
         self.policy, self.approvals, self.model, self.ring, self.send = policy, approvals, model, ring, send
@@ -136,7 +141,7 @@ class Agent:
                 return {"content": [{"type": "text", "text": f"The report did not work ({type(e).__name__}). Give no figures."}], "is_error": True}
             return {"content": [{"type": "text", "text": text}]}
         return create_sdk_mcp_server("phone", tools=[
-            send_file, *([] if self.journal else [chat, projects, find, read]), *([report] if self.live else []), *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop) if self.journal else [])])
+            send_file, make_sheet_tool(lambda: self.policy.writable[0]), *(self.desk.tools() if self.desk else []), *([] if self.journal else [chat, projects, find, read]), *([report] if self.live else []), *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop) if self.journal else [])])
 
     async def _hook(self, data: Any, tool_use_id: str | None, ctx: Any) -> dict[str, Any]:
         d = self.policy.decide(data["tool_name"], data["tool_input"])
@@ -149,15 +154,16 @@ class Agent:
     async def _seen(self, data: Any, tool_use_id: str | None, ctx: Any) -> dict[str, Any]:
         if data["tool_name"] == "WebSearch":
             self.policy.know(json.dumps(data.get("tool_response"), ensure_ascii=False, default=str))
-        if data["tool_name"] in ("WebSearch", "WebFetch", "mcp__phone__search_log") or (
-                data["tool_name"] == "Read" and "Inbox" in Path(str(data["tool_input"].get("file_path", ""))).parts):
+        if data["tool_name"] in ("WebSearch", "WebFetch", "mcp__phone__search_log", "mcp__phone__find_mail", "mcp__phone__read_mail", "mcp__phone__mail_attachment", "mcp__phone__read_sheet", "mcp__phone__read_chat",
+                                 "mcp__phone__write_chat", "mcp__phone__query_system") or (
+                data["tool_name"] == "Read" and {"Inbox", "Know", "Meetings"} & set(Path(str(data["tool_input"].get("file_path", ""))).parts)):
             self.policy.outside = True
         return {}
 
     def _memory(self) -> str:
         if not self.journal:  # on the laptop
-            return CHATS.format(writable=", ".join(map(str, self.policy.writable)))
-        lap = LAPTOP.format(state="on now" if self.laptop_on() else "off now; work for it waits until it is on") if self.laptop else ""
+            return CHATS.format(writable=", ".join(map(str, self.policy.writable))) + (self.desk.how() if self.desk else "")
+        lap = LAPTOP.format(know=self.policy.writable[0] / "Know", state="on now" if self.laptop_on() else "off now; work for it waits until it is on") if self.laptop else ""
         return MEMORY.format(laptop=lap, facts=self.journal.about_user())
 
     async def _can_use(self, tool: str, args: dict[str, Any], ctx: Any) -> PermissionResultAllow | PermissionResultDeny:

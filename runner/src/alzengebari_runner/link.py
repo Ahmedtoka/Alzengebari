@@ -82,6 +82,10 @@ class LaptopLine:
                     f.set_result(str(m["answer"]))
                 elif t == "note":
                     self.host.note(str(m["kind"])[:20], str(m["title"]), str(m.get("detail", "")))
+                elif t == "say" and hasattr(self.host, "said"):
+                    self.host.said(str(m["text"])[:20000])
+                elif t == "know" and hasattr(self.host, "know"):
+                    self.host.know(str(m["name"]), str(m["text"])[:200_000])
                 elif t in ("ask", "file"):
                     task = asyncio.create_task(self._reply(ws, m))
                     replies.add(task)
@@ -120,6 +124,11 @@ class LaptopLine:
         except (OSError, ConnectionClosed) as e:
             raise Offline from e
 
+    async def backup(self, name: str, data: bytes) -> None:
+        """A second copy of the assistant's memory, on the laptop."""
+        if self.ws:
+            await self.ws.send(json.dumps({"type": "backup", "name": name, "data": base64.b64encode(data).decode()}))
+
     async def run(self, text: str, sent: list[tuple[str, bytes]] | None = None) -> str:
         """Runs a request on the laptop. Raises Offline when it is away or leaves midway."""
         if not self.ws:
@@ -149,6 +158,7 @@ class Laptop:
         self.url, self.token, self.folders, self.execute, self.outside = url, token, folders, execute, outside
         self.ws: Any = None
         self.inbox = inbox
+        self.backups: Path | None = None
         self.keep_chat: Callable[[str, bytes], Awaitable[None]] | None = None
         self._chats: set[asyncio.Task[Any]] = set()
         self._waiting: dict[str, asyncio.Future[bool]] = {}
@@ -170,6 +180,26 @@ class Laptop:
 
     async def ask(self, title: str, detail: str) -> bool:
         return await self._call({"type": "ask", "title": title, "detail": detail})
+
+    async def say(self, text: str) -> None:
+        """A message for the user that answers no request. Waits for the line if it is down."""
+        while True:
+            try:
+                if self.ws:
+                    await self.ws.send(json.dumps({"type": "say", "text": text}))
+                    return
+            except (OSError, ConnectionClosed):
+                pass
+            await asyncio.sleep(5)
+
+    async def know(self, name: str, text: str) -> bool:
+        try:
+            if self.ws:
+                await self.ws.send(json.dumps({"type": "know", "name": name, "text": text}))
+                return True
+        except (OSError, ConnectionClosed):
+            pass
+        return False
 
     async def send_file(self, path: Path, note: str) -> None:
         data = base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode()
@@ -194,6 +224,16 @@ class Laptop:
             await ws.send(json.dumps({"type": "done", "id": rid, "answer": answer, "outside": self.outside()}))
         except Exception:
             log.warning("the answer could not be sent")
+
+    def _backup(self, name: str, data: bytes) -> None:
+        assert self.backups
+        try:
+            self.backups.mkdir(parents=True, exist_ok=True)
+            (self.backups / files.safe_name(name)).write_bytes(data)
+            for old in sorted(self.backups.glob("memory-*.db.gz"))[:-30]:
+                old.unlink()
+        except OSError:
+            log.exception("the memory's copy could not be kept")
 
     async def _chat(self, name: str, data: bytes) -> None:
         assert self.keep_chat
@@ -220,6 +260,8 @@ class Laptop:
                             c = asyncio.create_task(self._chat(str(m["name"]), base64.b64decode(m["data"])))
                             self._chats.add(c)
                             c.add_done_callback(self._chats.discard)
+                        elif m["type"] == "backup" and self.backups:
+                            await asyncio.to_thread(self._backup, str(m["name"]), base64.b64decode(m["data"]))
                         elif m["type"] == "stop" and m["id"] in self._jobs:
                             self._jobs[m["id"]].cancel()
                         elif m["type"] == "answer" and (f := self._waiting.get(m["id"])) and not f.done():

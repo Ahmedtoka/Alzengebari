@@ -3,7 +3,10 @@ and work waiting for the laptop. One SQLite file; the dashboard gets a copy."""
 
 from __future__ import annotations
 
+import contextlib
+import gzip
 import re
+import shutil
 import sqlite3
 import time
 from datetime import datetime, timedelta
@@ -29,13 +32,22 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
+# "password: xyz", "الباسورد هو xyz", DB_PASSWORD=xyz and user:pass@host, but not talk about passwords.
+_SAID = re.compile(r"(?i)(\b[\w.-]*(?:password|passwd|pwd|passcode|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b[\"'`]?\s*(?:is\s+|[:=]+>?\s*)[\"'`]*"
+                   r"|(?:ال)?(?:باسورد|باسوورد|كلمة السر|كلمة المرور|الرقم السري)\s*(?:هو|هي|بتاعه|بتاعها)?\s*[:=]?\s*[\"'`]*(?=[\x21-\x7e]{5,}))"
+                   r"(?!null\b|none\b|true\b|false\b|required|string|\$|env\(|config\(|\*\*|<|\[|\()([\x21-\x7e]{4,}?)(?=[\"'`,;)\s]|$)")
+_URL_PASS = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s@/]+(?=@)", re.I)
+
+
 def clean(text: str, limit: int = 8000) -> str:
-    """Keys and tokens never reach the log, whoever wrote them."""
-    return _KEYS.sub("[سر محذوف]", text)[:limit]
+    """Keys, tokens and written-out passwords never reach the log or an answer, whoever wrote them."""
+    text = _KEYS.sub("[سر محذوف]", text)
+    return _URL_PASS.sub(r"\1[سر محذوف]", _SAID.sub(r"\1[سر محذوف]", text))[:limit]
 
 
 class Journal:
     def __init__(self, path: Path | str):
+        self.path = path
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -150,6 +162,17 @@ class Journal:
     def about_user(self) -> str:
         """The facts, as notes for a prompt."""
         return "\n".join(f"- ({f['id']}) {f['text']}" for f in self.facts()) or "- (nothing saved yet)"
+
+    def copy_to(self, p: Path) -> None:
+        """A whole copy, taken safely while the log is in use."""
+        p.parent.mkdir(parents=True, exist_ok=True)
+        plain = p.with_suffix("")
+        with contextlib.closing(sqlite3.connect(self.path)) as src, contextlib.closing(sqlite3.connect(plain)) as out:
+            src.backup(out)
+        with plain.open("rb") as f, gzip.open(p, "wb") as z:
+            shutil.copyfileobj(f, z)
+        plain.unlink()
+        p.chmod(0o600)
 
     def day(self, date: datetime | None = None) -> str:
         """One day's log as plain lines, for a report."""

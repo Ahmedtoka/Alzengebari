@@ -1,0 +1,274 @@
+import asyncio
+import json
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from alzengebari_runner import chats, sheets, systems
+from alzengebari_runner.desk import Desk
+from alzengebari_runner.journal import Journal, clean
+from alzengebari_runner.keep import Keeper
+from alzengebari_runner.policy import Policy
+from alzengebari_runner.watch import Watch
+
+from test_runner import make, until
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT COUNT(*) FROM orders WHERE status = 'delete; me' AND d >= '2026-12-01'", "with x as (select 1 a) select * from x;",
+    "SHOW TABLES", "describe orders", "SELECT REPLACE(name, 'a', 'b') FROM t", r"SELECT 1 FROM t WHERE source_type = 'App\\Models\\Invoice'",
+    "SELECT a\nFROM t\nWHERE updated_at > NOW()", "SELECT hashtag, shipping FROM t"])
+def test_questions_that_only_read_are_asked(sql):
+    assert "\n" not in systems.check(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "", "UPDATE t SET a=1", "DELETE FROM t", "SELECT 1; DROP TABLE t", "SELECT * INTO OUTFILE '/x' FROM t", "SELECT SLEEP(9)", "SELECT LOAD_FILE('/etc/passwd')",
+    "SELECT 1 -- x", "SELECT /*!50000 1 */", "SELECT password FROM users", "SELECT `remember_token` FROM users", "SELECT u.api_key FROM u", "SELECT 1 \\! id",
+    "SELECT 'a", "SELECT 'a\nsystem id' ", "SELECT @x:=1", "SET SESSION TRANSACTION READ WRITE", "SELECT * FROM mysql.user", "WITH x AS (SELECT 1) DELETE FROM t", "SELECT 1 FROM t FOR UPDATE",
+    "SHOW GRANTS", "CALL p()"])
+def test_everything_else_is_refused(sql):
+    with pytest.raises(ValueError):
+        systems.check(sql)
+
+
+def test_secret_columns_are_hidden_and_long_answers_are_cut():
+    out = systems.show("id\tpassword\tname\n1\t$2y$10$" + "a" * 53 + "\tأحمد, علي\n")
+    assert "[hidden]" in out and "$2y$" not in out and '"أحمد, علي"' in out
+    assert "cut" in systems.show("a\n" + "1\n" * 900) and systems.show("") == "No rows."
+    with pytest.raises(ValueError):
+        systems.remote(systems.System("x", "../../etc"))
+
+
+@pytest.mark.parametrize("text,hidden", [("DB_PASSWORD=abc12345", "abc12345"), ("الباسورد بتاعه: Zz998877", "Zz998877"), ("mysql://u:pp1234@h/db", "pp1234"),
+                                         ("password: hunter22 ok", "hunter22"), ("غيرت الباسورد بتاع السيستم امبارح", ""), ("the password is required", ""), ("forgot password screen", "")])
+def test_written_out_passwords_are_hidden(text, hidden):
+    assert (hidden not in clean(text) and "محذوف" in clean(text)) if hidden else clean(text) == text
+
+
+def test_the_rules_for_the_desk(tmp_path, monkeypatch):
+    work, docs, other = tmp_path / "work", tmp_path / "docs", tmp_path / "other"
+    for d in (work, docs, other):
+        d.mkdir()
+        (d / "a.csv").write_text("x,1\n")
+    (docs / "passwords.csv").write_text("x")
+    monkeypatch.setattr(sheets, "places", lambda: [docs])
+    monkeypatch.setattr(chats, "name_of", lambda i: "شات «الدفع» في مشروع Shop")
+    monkeypatch.setattr(chats, "busy", lambda i: i == "busy")
+    p = Policy([work])
+    ask = lambda n, **a: p.decide(f"mcp__phone__{n}", a)
+    assert ask("find_mail").kind == ask("write_chat", id="x", text="y").kind == ask("query_system", system="a", sql="SELECT 1").kind == "deny"  # not set up here
+    p.desk, p.systems = True, {"a"}
+    assert ask("find_mail").kind == ask("query_system", system="a", sql="SELECT 1").kind == "allow"
+    assert ask("query_system", system="a", sql="DELETE FROM t").kind == ask("query_system", system="b", sql="SELECT 1").kind == "deny"
+    assert ask("read_sheet", path=str(docs / "a.csv")).kind == ask("read_sheet", path=str(work / "a.csv")).kind == "allow"
+    assert ask("read_sheet", path=str(other / "a.csv")).kind == ask("read_sheet", path=str(docs / "passwords.csv")).kind == "deny"
+    d = ask("write_chat", id="x", text="كمّل الدفع")
+    assert d.kind == "ask" and "الدفع" in d.detail and "كمّل" in d.detail
+    assert ask("write_chat", id="busy", text="x").kind == "deny"  # refused before the user is asked
+    assert ask("work_in_copy", repo="r", task="t").kind == "ask" and ask("send_mail").kind == "deny"
+
+
+def test_a_sheet_is_written_tidily_and_text_is_never_a_formula(tmp_path):
+    p = tmp_path / "r.xlsx"
+    sheets.make(p, [{"name": "مبيعات/1", "rows": [["اليوم", "المبلغ"], ["=HYPERLINK(1)", 1500.5], ["الأحد", 20000]]}])
+    from openpyxl import load_workbook
+    ws = load_workbook(p).worksheets[0]
+    assert ws["A2"].data_type == "s" and ws["B2"].value == 1500.5 and ws.sheet_view.rightToLeft and ws["A1"].font.bold
+    assert "=HYPERLINK(1),1500.5" in sheets.text_of(p)
+    with pytest.raises(ValueError):
+        sheets.make(p, [])
+
+
+def test_work_on_a_copy_leaves_the_project_as_it_is(tmp_path, monkeypatch):
+    import subprocess
+    repo = tmp_path / "Shop"
+    repo.mkdir()
+    git = lambda *a, at=repo: subprocess.run(["git", "-C", str(at), "-c", "user.name=a", "-c", "user.email=a@b", *a], check=True, capture_output=True).stdout.decode()
+    git("init", "-q")
+    (repo / "a.txt").write_text("one")
+    git("add", "-A")
+    git("commit", "-qm", "x")
+    (repo / "b.txt").write_text("not saved")
+
+    def talk(args, text, folder, wait):
+        assert "Bash" not in " ".join(args) and "غيّر" in text
+        (folder / "a.txt").write_text("two")
+        return "غيرت a.txt"
+    monkeypatch.setattr(chats, "_talk", talk)
+    monkeypatch.setattr(chats, "_show", lambda *a: None)
+    said = chats.work_in_copy(tmp_path / "Copies", repo, "غيّر الملف")
+    copy = next((tmp_path / "Copies").iterdir())
+    assert (repo / "a.txt").read_text() == "one" and (copy / "a.txt").read_text() == "two" and "alzengebari/" not in git("branch", "-a")
+    assert "ما اتغيرش" in said and "1 ملف متعدّل" in said and not git("remote", at=copy)
+
+
+def test_an_active_chat_is_not_written_to(monkeypatch, tmp_path):
+    monkeypatch.setattr(chats, "_find", lambda c: {"when": time.time() - 60, "cwd": str(tmp_path), "title": "x", "project": "y"})
+    with pytest.raises(ValueError, match="ten minutes"):
+        chats.write_chat("x", "y")
+
+
+class Line:
+    def __init__(self):
+        self.ws, self.told, self.notes = object(), [], []
+
+    async def say(self, text):
+        self.told.append(text)
+
+    async def know(self, name, text):
+        self.notes.append((name, text))
+        return True
+
+
+def test_notes_reach_the_server_once_and_alerts_are_told_once_a_day(tmp_path, monkeypatch):
+    async def go():
+        k = Keeper({"home": str(tmp_path), "alerts": {"late": {"system": "a", "sql": "SELECT 1", "text": "متأخر {n}: {first}"}}}, line := Line(), Journal(tmp_path / "k.db"), tmp_path / "Know")
+        k.known = {"a": None}
+        (tmp_path / "Know" / "projects").mkdir(parents=True)
+        f = tmp_path / "Know" / "projects" / "Shop.md"
+        f.write_text("واقف عند الدفع\nDB_PASSWORD=abc12345", "utf-8")
+        await k.send()
+        await k.send()
+        assert len(line.notes) == 1 and line.notes[0][0] == "projects/Shop.md" and "abc12345" not in line.notes[0][1]
+        line.ws = object()  # connected again
+        await k.send()
+        assert len(line.notes) == 2
+        answer = "n\n7\n"
+
+        async def ask(*a):
+            return answer
+        monkeypatch.setattr(systems, "ask", ask)
+        await k.look()
+        await k.look()
+        assert line.told == ["🔔 متأخر 1: 7"]
+        answer = "No rows."
+        await k.look()
+        answer = "n\n7\n"
+        await k.look()
+        assert len(line.told) == 2
+    asyncio.run(go())
+
+
+def test_the_server_keeps_notes_only_in_its_own_folder(tmp_path):
+    async def go():
+        r, relay, store, say = make()
+        r.know_dir = tmp_path / "Know"
+        r.know("projects/Shop.md", "x")
+        r.know("../../evil.md", "x")
+        r.know("latest/run.py", "x")
+        r.said("خلصت الشغل")
+        await until(lambda: relay.sent == ["خلصت الشغل"])
+        return sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
+    got = asyncio.run(go())
+    assert "Know/projects/Shop.md" in got and not any("evil" in g and not g.startswith("Know/") or g.endswith(".py") for g in got)
+
+
+def test_trouble_is_told_once_and_so_is_its_end():
+    async def go():
+        told, state = [], {"wrong": "واقف"}
+
+        async def tell(t):
+            told.append(t)
+
+        async def check():
+            return state["wrong"]
+        w = Watch(tell, lambda *a: None)
+        w.add("اللاب توب", check, 0)
+        w.add("بطيء", check, 999)
+        await w.look()
+        await w.look()
+        assert told == ["⚠️ اللاب توب: واقف"] and "واقف" in w.words()
+        state["wrong"] = ""
+        await w.look()
+        return told
+    assert asyncio.run(go())[1:] == ["✅ اللاب توب: رجع تمام."]
+
+
+def test_the_morning_message_is_sent_once(tmp_path, monkeypatch):
+    import alzengebari_runner.main as m
+
+    class Now(m.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 31, 9, 31)
+    monkeypatch.setattr(m, "datetime", Now)
+
+    async def go():
+        async def claude(t):
+            assert "latest" in t
+            return "مبيعات امبارح 5"
+        r, relay, store, say = make(claude)
+        r.know_dir = tmp_path
+        await r._brief()
+        await r._brief()
+        return relay.sent
+    assert asyncio.run(go()) == ["☀️ مبيعات امبارح 5"]
+
+
+def test_the_desk_offers_its_tools(tmp_path):
+    (tmp_path / "systems.toml").write_text('ssh=["x"]\n[systems.a]\nabout="مبيعات"\napp="x/y"\n', "utf-8")
+    p = Policy([tmp_path])
+    d = Desk(p, tmp_path, None)
+    names = {t.name for t in d.tools()}
+    assert p.systems == {"a"} and "a = مبيعات" in d.how() and {"query_system", "find_mail", "read_sheet", "write_chat", "work_in_copy"} <= names
+    assert all(p.decide(f"mcp__phone__{n}", {"system": "a", "sql": "SELECT 1", "path": "", "text": "x", "task": "x"}).kind for n in names) and json
+
+
+def test_night_results_wait_for_the_morning(monkeypatch):
+    import alzengebari_runner.main as m
+    hour = [2]
+
+    class Now(m.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 31, hour[0], 5)
+    monkeypatch.setattr(m, "datetime", Now)
+
+    async def go():
+        r, relay, store, say = make()
+        await r._give("خلصت")
+        await r._held()
+        assert relay.sent == []
+        r._heard = time.time()  # the user is awake and writing
+        await r._give("رد")
+        assert relay.sent == ["رد"]
+        r._heard, hour[0] = 0, 8
+        await r._held()
+        await r._held()
+        assert relay.sent == ["رد", "🌙 خلصت"]
+    asyncio.run(go())
+
+
+def test_the_memory_copy_opens_again(tmp_path):
+    import gzip
+    import sqlite3
+    j = Journal(tmp_path / "j.db")
+    j.remember("بيحب التقارير قصيرة")
+    j.copy_to(tmp_path / "b" / "memory-1.db.gz")
+    (tmp_path / "back.db").write_bytes(gzip.decompress((tmp_path / "b" / "memory-1.db.gz").read_bytes()))
+    assert "قصيرة" in Journal(tmp_path / "back.db").about_user() and sqlite3 and len(list((tmp_path / "b").iterdir())) == 1
+
+
+def test_night_work_starts_at_night_and_once(tmp_path, monkeypatch):
+    import alzengebari_runner.desk as k
+
+    class Now(k.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 31, 1, 5)
+    monkeypatch.setattr(k, "datetime", Now)
+    told, done = [], []
+    monkeypatch.setattr(chats, "work_in_copy", lambda f, r, t, c: done.append(t) or "تمام")
+
+    async def go():
+        async def say(t):
+            told.append(t)
+        d = Desk(Policy([tmp_path]), tmp_path, say)
+        d._save([{"repo": str(tmp_path), "task": "ابني الصفحة", "chat": ""}])
+        s = asyncio.create_task(d.stay())
+        await until(lambda: told)
+        s.cancel()
+        assert done == ["ابني الصفحة"] and d._tonight() == []
+    asyncio.run(go())

@@ -86,3 +86,13 @@ Starting work on the laptop can be approved aloud: the voice asks «موافق �
 - **Meetings.** Say in a call that a meeting is starting. The voice says it is recording and is then disconnected; the call only records until someone says «خلصنا الميتينج» or hangs up. The recording is written out by ElevenLabs, summarised, sent as a message and kept in the `Meetings` folder, and the laptop opens a chat with it in the Claude app. The sound is deleted once its text is saved. Tell the people in the room that they are being recorded.
 - **Sheets.** A shared `.xlsx` file is also saved as one `.csv` per sheet, and can go along with work for the laptop.
 - **Projects and chats.** The laptop can say which projects had Claude chats lately, find any chat by project, title or what was said in it, and tell what it holds. With `all_projects = true` in `runner.toml` it may also read the files of every such project; it can change files only in `folders`. Secret files stay closed.
+
+## On the user's computer
+
+With `desk = true` in `~/.alzengebari/runner.toml` the laptop's assistant can also:
+
+- ask the live systems listed in `systems.toml`, one read-only question at a time (`systems.py`);
+- read Outlook, never sending, moving or marking anything (`mail.py`), and read and write Excel files (`sheets.py`);
+- start a chat in the Claude app, write in an existing one after approval, and do coding work on a separate copy of a repository after approval (`chats.py`).
+
+`keep.py` reads the `[figures.*]` every hour from 8 to 24, checks the `[alerts.*]` (queries that should find nothing) and keeps the notes under `Know/` on the server too, so it can answer when the laptop is off. With `mail = true` the unread mail of the last 3 days is one of those notes. `watch.py` watches the assistant itself. Results between 1 and 8 at night wait for the morning unless the user is writing.

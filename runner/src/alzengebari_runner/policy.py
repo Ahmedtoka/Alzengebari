@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from . import chats, sheets, systems
 from .mind import LAPTOP, MIND, with_files
 
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "WebSearch", "WebFetch"]
@@ -29,6 +30,9 @@ SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*
 CALL_ME = "mcp__phone__call_me"
 LAST_CHAT = "mcp__phone__last_chat"
 CHATS = ("mcp__phone__recent_projects", "mcp__phone__find_chats", "mcp__phone__read_chat")
+# On the user's own computer (desk.py). None of these can send, delete or change anything of theirs.
+READS = {f"mcp__phone__{n}" for n in ("find_mail", "read_mail", "mail_attachment", "find_sheets", "open_chat")}
+QUERY, READ_SHEET, MAKE_SHEET, WRITE_CHAT, WORK_IN_COPY = (f"mcp__phone__{n}" for n in ("query_system", "read_sheet", "make_sheet", "write_chat", "work_in_copy"))
 START_WORK = "يبدأ شغل على اللاب توب"  # the one step the user can also approve aloud in a call
 REPORT = "mcp__phone__live_report"
 _URL = re.compile(r"https?://[^\s\"'<>\\)\]}،؛]+")
@@ -53,6 +57,8 @@ class Policy:
         self.tools = tools
         self.known_urls: set[str] = set()
         self.reports: set[str] = set()
+        self.systems: set[str] = set()
+        self.desk = False
         # This conversation has read words that are not the user's: work it starts elsewhere or later needs a tap.
         self.outside = False
         if not roots:
@@ -84,6 +90,17 @@ class Policy:
         p = self._inside(raw)
         return p if p and p.is_file() and self._file("Read", {"file_path": raw}).kind == "allow" else None
 
+    def sheet(self, raw: Any) -> Path | None:
+        """A spreadsheet in the projects or in the user's own document folders."""
+        if not isinstance(raw, str) or raw.startswith(("\\\\", "//")) or _HIDDEN.search(raw):
+            return None
+        try:
+            p = Path(raw).resolve(strict=True)
+        except (OSError, ValueError):
+            return None
+        ok = p.is_file() and p.suffix.lower() in sheets.KINDS and not _SECRET.match(p.name)
+        return p if ok and any(r in p.parents for r in [*self.roots, *(x.resolve() for x in sheets.places())]) else None
+
     def _hidden_dir(self, p: Path) -> bool:
         root = next(r for r in self.roots if p == r or r in p.parents)
         return any(part.startswith(".") for part in p.relative_to(root).parts)
@@ -109,6 +126,28 @@ class Policy:
             return self._ask("يشغّل أمر على اللاب توب", f"{why}\n\nالأمر بالظبط:\n{command}" if why and command.strip() else command)
         if tool == REPORT:  # a fixed command the owner wrote down on this computer
             return Decision("allow") if args.get("name") in self.reports else Decision("deny", detail="no such report")
+        if tool == MAKE_SHEET:  # a new file in the assistant's own folder
+            return Decision("allow")
+        if tool == QUERY:
+            if args.get("system") not in self.systems:
+                return Decision("deny", detail="no such system")
+            try:
+                systems.check(str(args.get("sql", "")))
+            except ValueError as e:
+                return Decision("deny", detail=str(e))
+            return Decision("allow")
+        if tool in READS or tool in (READ_SHEET, WRITE_CHAT, WORK_IN_COPY):
+            if not self.desk:
+                return Decision("deny", detail="not available here")
+            if tool == READ_SHEET:
+                return Decision("allow") if self.sheet(args.get("path")) else Decision("deny", detail="not a sheet that can be read")
+            if tool == WRITE_CHAT:
+                if chats.busy(str(args.get("id", ""))):
+                    return Decision("deny", detail="that chat does not exist or was active in the last ten minutes; tell the user and try later")
+                return self._ask("يكتب في شات عندك في كلود", f"{chats.name_of(str(args.get('id', '')))}\n\nالرسالة:\n{args.get('text', '')}")
+            if tool == WORK_IN_COPY:
+                return self._ask("يشتغل على نسخة منفصلة من مشروع", f"{args.get('repo', '')}\n{'هيبدأ الساعة 1 بالليل' if args.get('tonight') is True else 'هيبدأ دلوقتي'}\n\nالمطلوب:\n{args.get('task', '')}")
+            return Decision("allow")
         if tool in CHATS:  # the user's own chats on this computer, read only
             return Decision("allow")
         if tool == LAST_CHAT:
