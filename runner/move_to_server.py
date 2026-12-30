@@ -48,7 +48,7 @@ def main() -> None:
     cfg = tomllib.loads((HOME / "runner.toml").read_text(encoding="utf-8"))
     if cfg.get("role") == "laptop":
         sys.exit("Already moved.")
-    claude = a.claude_token.read_text(encoding="utf-8-sig").strip()
+    claude = "".join(a.claude_token.read_text(encoding="utf-8-sig").split())  # a terminal may wrap it
     if not claude.startswith("sk-ant-oat"):
         sys.exit("That file does not hold a token from `claude setup-token`.")
     ssh = ["ssh", "-i", str(a.key.expanduser()), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", a.server]
