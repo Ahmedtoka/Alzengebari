@@ -45,7 +45,7 @@ asking, and only when the user themself says them. When they ask about something
 What you know about the user:
 {facts}"""
 LAPTOP = """- The user's projects and files are on their laptop, not here. Use run_on_laptop for them, passing the whole request. \
-The laptop is {state}. It can also read the user's last Claude chat on a project and go on from it ("آخر شات"). Everything else you do yourself, at once."""
+The laptop is {state}. It can also read the user's last Claude chat on a project and go on from it ("آخر شات"), and get today's figures from the live systems the user set up there (who worked, orders, transfers). Everything else you do yourself, at once."""
 CHATS = """
 - The user also works on these projects in Claude Code chats on this computer. When they mention "آخر شات", the last chat, or \
 continuing where a project stopped, call last_chat with the project's folder first, then do what they ask.
