@@ -19,7 +19,7 @@ PROMPT = """أنت الزنجباري، المساعد الشخصي لصاحب �
 وانقل طلبه كامل بكلامه. لو الطلب مش واضح اسأله الأول.
 - الأداة بترد إن الشغل بدأ، والنتيجة بتوصلك بعدين. ما تقولش إن حاجة خلصت قبل ما توصلك نتيجتها، وما تألفش نتيجة.
 - الخطوات الخطرة بتستنى موافقته بزرار في التطبيق. الموافقة بالصوت ما تنفعش، فقوله يفتح الرسايل ويدوس.
-- تقدر تتصل بيه بنفسك لما الشغل يخلص. لو قال كلمني أو اتصل بيا بالنتيجة، استخدم call_back وقوله يقفل وإنت هتكلمه. ما تقولش إنك ما تقدرش تتصل.
+- تقدر تتصل بيه بنفسك لما الشغل يخلص. لو قال في أي وقت «كلمني لما تخلص» أو «خلص وكلمني» أو «لو هتطول كلمني»، ابعت call_when_done=true مع الشغل. ولو طلبها بعد ما الشغل بدأ، استخدم call_back. وقوله يقفل وإنت هتكلمه. ما تقولش إنك ما تقدرش تتصل.
 - أسماء المشاريع ممكن تتسمع غلط. لو الاسم قريب من مشروع تعرفه، استخدم اسم المشروع اللي تعرفه، ولو مش متأكد اسأله.
 - لما نتيجة توصل، قول الخلاصة بس. التفاصيل بتتبعتله رسالة."""
 
@@ -60,15 +60,17 @@ class Phone:
         if not key:
             raise NotReady
         task = Tool("run_task", "Give a piece of work to Claude on the user's computer. It starts at once and the result "
-                    "arrives later as a note.", self._run_task, {"type": "object", "required": ["request"], "properties": {
-                        "request": {"type": "string", "description": "The whole request, in the user's own words"}}})
+                    "arrives later as a note.", self._run_task, {"type": "object", "required": ["request", "call_when_done"], "properties": {
+                        "request": {"type": "string", "description": "The whole request, in the user's own words"},
+                        "call_when_done": {"type": "boolean", "description": "True if the user said anywhere to be called or phoned when it is done, such as كلمني لما تخلص or خلص وكلمني or لو هتطول كلمني. Otherwise false."}}})
         back = Tool("call_back", "Ring the user when the work now going on is finished, to tell them its result. Use it when they ask to be "
                     "called with the result.", self._call_back, {"type": "object", "properties": {}})
         return VoiceAgent(lambda: ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice), PROMPT + self.about(), [task, back])
 
-    async def _run_task(self, request: str) -> str:
+    async def _run_task(self, request: str, call_when_done: bool = False) -> str:
         from agentring.voice.tools import current_session
         self.session = current_session()
+        self.ring_back = self.ring_back or call_when_done is True
 
         async def work() -> None:
             answer = await self.execute(request)
@@ -78,7 +80,7 @@ class Phone:
         t = asyncio.create_task(work())
         self._work.add(t)
         t.add_done_callback(self._done)
-        return "Started. The result will arrive as a note. Tell the user you are on it."
+        return "Started. The result will arrive as a note. Tell the user you are on it." + (" You will ring them with the result; they can hang up." if call_when_done else "")
 
     async def _call_back(self) -> str:
         if not self._work and not self.pending():

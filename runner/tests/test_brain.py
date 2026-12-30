@@ -457,4 +457,6 @@ def test_a_call_hears_of_approvals_and_results_and_rings_back(tmp_path):
         assert "النتيجة" in rung[0] and len(notes) == 2 and not p.ring_back and "💻 النتيجة" in relay.sent
         await p.tell("تاني")
         assert len(rung) == 1
+        assert "ring them" in await p._run_task("كلمني لما تخلص", True) and p.ring_back
+        await until(lambda: len(rung) == 2)
     asyncio.run(go())
