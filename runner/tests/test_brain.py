@@ -731,3 +731,32 @@ def test_the_call_that_asks_runs_beside_the_question(tmp_path):
         return got, on_call, p.busy, len(posts)
     assert asyncio.run(go(True)) == (True, True, False, 0)  # the work goes on while they are still on the line
     assert asyncio.run(go(False)) == (None, False, False, 1)
+
+
+def test_hanging_up_before_the_step_question_is_answered_rings_back(tmp_path):
+    from types import SimpleNamespace
+
+    async def go():
+        p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        (tmp_path / "k").write_text("x" * 40)
+        p.from_call = p.busy = True
+        first = p.session = SimpleNamespace(done=asyncio.Event(), _user_speech=[], agent_speech=[], notify=lambda *a, **k: None)
+        rang = []
+
+        def over():
+            first.done.set()
+            asyncio.get_running_loop().call_later(0.2, lambda: setattr(p, "busy", False))
+        asyncio.get_running_loop().call_later(0.1, over)
+
+        async def call(reason, say="", during=None):
+            rang.append(p.busy)
+            s = SimpleNamespace(done=asyncio.Event(), _user_speech=[], agent_speech=[], notify=lambda *a, **k: None)
+            t = asyncio.create_task(during(s))
+            await asyncio.sleep(0.05)
+            s.agent_speech.append((time.time(), "موافق أبدأ؟"))
+            await asyncio.sleep(0.25)
+            s._user_speech.append((time.time(), 0, "موافق"))
+            await t
+        p.call = call
+        return await asyncio.wait_for(p.ask_step("يشغّل أمر", "ls"), 6), rang
+    assert asyncio.run(go()) == (True, [False])

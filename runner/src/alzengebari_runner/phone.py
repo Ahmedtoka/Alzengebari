@@ -28,7 +28,7 @@ PROMPT = """أنت الزنجباري، المساعد الشخصي لصاحب �
 - لو طلب تعديل في التطبيق أو فيك إنت، قوله يطلبه من كلود على اللاب توب. ما تألفش إعدادات أو شاشات مش متأكد إنها موجودة.
 - لما نتيجة توصل، قول الخلاصة بس. التفاصيل بتتبعتله رسالة.
 - الساعة قولها زي ما الناس بتقولها: 4:20 «أربعة وتلت»، 4:30 «أربعة ونص»، 4:59 «خمسة إلا دقيقة». ما تقولش «أربعة وعشرين».
-- لو قالك اقفل، قول «سلام» بس واقفل على طول بأداة end_call. ما تعيدش الخلاصة وما تزودش حاجة."""
+- لو قالك اقفل، رد بكلمتين بس («حاضر، سلام»، أو الرد اللي هو طلبه منك قبل كده) واقفل على طول بأداة end_call، حتى لو لسه فيه شغل أو سؤال مستني: هترن عليه بيه. ما تطلبش منه هو يقفل، وما تعيدش الخلاصة، وما تزودش حاجة."""
 
 STARTED = ("Started. The result will arrive as a note. Tell the user you are on it. If it is about their projects, files or live figures, say instead "
            "that you will ask for their go-ahead in a few seconds, so they should stay on the line.")
@@ -198,8 +198,17 @@ class Phone:
         """Asks aloud about one step of work that was asked for in a call, ringing them if they have hung up.
         None if there is no answer that way. An earlier yes never counts: each step has its own question."""
         note = STEP.format(title=title, what=" ".join(detail.split()))
+        got = None
         if s := self._live():
             got = await self._ask_aloud(s, note, title, STEP_WITHIN)
+            if got is None and not s.done.is_set():
+                return None  # asked, and never a clear answer
+            for _ in range(100):  # they hung up before answering: let that call close, then ring
+                if got is not None or not self.busy:
+                    break
+                await asyncio.sleep(0.1)
+        if got is not None:
+            pass
         elif self.from_call and self.ready and not self.busy:
             reply: asyncio.Future[bool | None] = asyncio.get_running_loop().create_future()
 
