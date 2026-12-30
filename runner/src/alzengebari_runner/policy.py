@@ -28,6 +28,7 @@ SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*
                   for e in ("txt", "md", "csv", "xls", "xlsx", "html", "json", "log", "yml", "yaml", "ini", "conf"))]
 CALL_ME = "mcp__phone__call_me"
 LAST_CHAT = "mcp__phone__last_chat"
+START_WORK = "يبدأ شغل على اللاب توب"  # the one step the user can also approve aloud in a call
 REPORT = "mcp__phone__live_report"
 _URL = re.compile(r"https?://[^\s\"'<>\\)\]}،؛]+")
 SEND_FILE = "mcp__phone__send_file"
@@ -113,7 +114,7 @@ class Policy:
     def _mind(self, name: str, args: dict[str, Any]) -> Decision:
         """What would outlive a conversation that a web page or a shared file could have steered."""
         if name == LAPTOP:
-            return self._ask("يبدأ شغل على اللاب توب", str(args.get("request", "")))
+            return self._ask(START_WORK, str(args.get("request", "")))
         if name == "remind" and args.get("how") == "task":
             return self._ask("يحدد شغل يتعمل لوحده في ميعاد", f"{args.get('at', '')} {args.get('repeat', '')}\n{args.get('text', '')}")
         if name == "remember":

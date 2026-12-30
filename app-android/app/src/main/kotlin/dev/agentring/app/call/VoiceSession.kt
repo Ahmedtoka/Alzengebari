@@ -122,6 +122,9 @@ class VoiceSession(
 
     val speakerOn: Boolean get() = audioSwitch?.selectedAudioDevice is AudioDevice.Speakerphone
 
+    val onHeadset: Boolean
+        get() = audioSwitch?.selectedAudioDevice.let { it is AudioDevice.BluetoothHeadset || it is AudioDevice.WiredHeadset }
+
     fun close() {
         closing = true
         eventsJob?.cancel()

@@ -76,3 +76,7 @@ run = ["C:/Program Files/Git/bin/bash.exe", "C:/path/report.sh", "team-today"]
 ```
 
 Claude picks a name and nothing else, so write the command to be read only by itself. It has 60 seconds. If it fails, Claude is told to give no figures.
+
+## Saying yes in a call
+
+Starting work on the laptop can be approved aloud: the voice asks «موافق أبدأ؟» and the work starts only if what the user says after that is a clear yes, judged by word lists. Commands, replacing files and every other risky step still need a tap in the app.

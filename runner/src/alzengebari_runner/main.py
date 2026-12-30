@@ -29,7 +29,7 @@ from .journal import Journal  # noqa: E402
 from .link import Laptop, LaptopLine, Offline  # noqa: E402
 from .panel import Panel, load_key  # noqa: E402
 from .phone import Phone  # noqa: E402
-from .policy import TOOLS, Policy  # noqa: E402
+from .policy import START_WORK, TOOLS, Policy  # noqa: E402
 
 log = logging.getLogger("alzengebari")
 STOP = {"وقف", "اقف", "stop"}
@@ -93,10 +93,10 @@ class Runner:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._noted: dict[int, int] = {}  # reminders already in the log, by the time they were due
 
-    async def post(self, text: str) -> str:
+    async def post(self, text: str, reply_to: str | None = None) -> str:
         for wait in (1, 3, 9, 0):
             try:
-                return (await asyncio.to_thread(self.client.post_message, text))["msg_id"]
+                return (await asyncio.to_thread(self.client.post_message, text, **({"reply_to": reply_to} if reply_to else {})))["msg_id"]
             except RelayError as e:
                 if not wait or 400 <= e.status < 500 and e.status != 429:
                     raise
@@ -114,9 +114,13 @@ class Runner:
         return m.get("from") == "user" and m.get("device_id") in {d["device_id"] for d in devices}
 
     async def ask(self, title: str, detail: str) -> bool:
-        if self.phone:
+        aloud = None
+        if self.phone and title == START_WORK and self.phone.in_work_call:
+            phone = self.phone
+            aloud = lambda: phone.consent(detail)  # noqa: E731
+        elif self.phone:
             self.phone.waiting(title)
-        ok = await self.approvals.ask(title, detail)
+        ok = await self.approvals.ask(title, detail, aloud)
         self.journal.add("approval", ("وافقت: " if ok else "اترفض أو وقته خلص: ") + title, detail)
         return ok
 

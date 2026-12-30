@@ -15,6 +15,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +25,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
@@ -98,6 +101,8 @@ class CallActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // The user may have been typing when it rang: the keyboard must not cover or squeeze the buttons.
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         volumeControlStream = AudioManager.STREAM_VOICE_CALL
         enableEdgeToEdge()
         updateHideReason()
@@ -127,7 +132,7 @@ class CallActivity : ComponentActivity() {
                     CallScreen(
                         it,
                         hideReason = hideReason.value,
-                        onAnswer = { answer(it.info.callId) },
+                        onAnswer = { speaker -> answer(it.info.callId, speaker) },
                         onDecline = Graph.calls::decline,
                         onHangUp = Graph.calls::hangUp,
                         onMute = Graph.calls::toggleMute,
@@ -146,15 +151,15 @@ class CallActivity : ComponentActivity() {
 
     private fun handle(intent: Intent?) {
         when (intent?.action) {
-            ACTION_ANSWER -> intent.getStringExtra(EXTRA_CALL_ID)?.let(::answer)
+            ACTION_ANSWER -> intent.getStringExtra(EXTRA_CALL_ID)?.let { answer(it) }
             ACTION_JOIN -> infoFrom(intent)?.let { info -> afterUnlock { withMic { Graph.calls.join(info) } } }
         }
     }
 
-    private fun answer(callId: String) {
+    private fun answer(callId: String, speaker: Boolean? = null) {
         val ringing = Graph.calls.state.value as? CallUi.Incoming ?: return
         if (ringing.info.callId != callId) return
-        withMic { Graph.calls.answer(callId) }
+        withMic { Graph.calls.answer(callId, speaker) }
     }
 
     /**
@@ -269,7 +274,7 @@ private val Red = Color(0xFFD93A3A)
 fun CallScreen(
     state: CallUi,
     hideReason: Boolean,
-    onAnswer: () -> Unit,
+    onAnswer: (speaker: Boolean) -> Unit,
     onDecline: () -> Unit,
     onHangUp: () -> Unit,
     onMute: () -> Unit,
@@ -284,38 +289,42 @@ fun CallScreen(
         contentColor = Color.White,
     ) {
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 32.dp, vertical = 48.dp),
+            Modifier.fillMaxSize().systemBarsPadding().displayCutoutPadding().padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (info.urgent) {
-                Text(
-                    stringResource(R.string.call_urgent),
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.background(Red, CircleShape).padding(horizontal = 14.dp, vertical = 4.dp),
-                )
-                Spacer(Modifier.height(16.dp))
+            // Whatever the length of the text or the font size, the buttons below stay on the screen.
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("call_info"), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (info.urgent) {
+                    Text(
+                        stringResource(R.string.call_urgent),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.background(Red, CircleShape).padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                }
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_mark), null, Modifier.size(96.dp))
+                Spacer(Modifier.height(20.dp))
+                Text(info.agentName, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.testTag("call_agent"))
+                Spacer(Modifier.height(10.dp))
+                Text(statusText(state), fontSize = 18.sp, color = Color(0xFFB8C4CC), modifier = Modifier.testTag("call_status"))
+                if (info.reason.isNotBlank() && !hideReason) {
+                    Spacer(Modifier.height(20.dp))
+                    Text(
+                        info.reason,
+                        fontSize = 17.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 26.sp,
+                        modifier = Modifier.fillMaxWidth().testTag("call_reason"),
+                    )
+                }
             }
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_mark), null, Modifier.size(120.dp))
             Spacer(Modifier.height(20.dp))
-            Text(info.agentName, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.testTag("call_agent"))
-            Spacer(Modifier.height(10.dp))
-            Text(statusText(state), fontSize = 18.sp, color = Color(0xFFB8C4CC), modifier = Modifier.testTag("call_status"))
-            if (info.reason.isNotBlank() && !hideReason) {
-                Spacer(Modifier.height(28.dp))
-                Text(
-                    info.reason,
-                    fontSize = 20.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 28.sp,
-                    modifier = Modifier.fillMaxWidth().testTag("call_reason"),
-                )
-            }
-            Spacer(Modifier.weight(1f))
             when (state) {
                 is CallUi.Incoming -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     RoundButton(R.drawable.ic_call_end, stringResource(R.string.call_decline), Red, onDecline, "call_decline")
-                    RoundButton(R.drawable.ic_call, stringResource(R.string.call_answer), Green, onAnswer, "call_answer")
+                    RoundButton(R.drawable.ic_call, stringResource(R.string.call_answer_ear), Green, { onAnswer(false) }, "call_answer")
+                    RoundButton(R.drawable.ic_volume_up, stringResource(R.string.call_answer_speaker), Green, { onAnswer(true) }, "call_answer_speaker")
                 }
                 is CallUi.Outgoing, is CallUi.Connecting, is CallUi.Active -> {
                     val active = state as? CallUi.Active
@@ -337,7 +346,7 @@ fun CallScreen(
                             tag = "call_speaker",
                         )
                     }
-                    Spacer(Modifier.height(40.dp))
+                    Spacer(Modifier.height(24.dp))
                     RoundButton(R.drawable.ic_call_end, stringResource(R.string.call_hang_up), Red, onHangUp, "call_hang_up")
                 }
                 is CallUi.Ended -> Spacer(Modifier.height(96.dp))

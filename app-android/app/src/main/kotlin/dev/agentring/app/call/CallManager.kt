@@ -107,6 +107,8 @@ class CallManager(private val context: Context) : TelecomBridge.Listener {
     private var speakerJob: Job? = null
     /** The speaker was turned on through AudioManager because Telecom couldn't (issue #39). */
     private var directSpeaker = false
+    /** How this call was answered: on the speaker, at the ear or headset, or null for the usual way. */
+    private var speakerChoice: Boolean? = null
 
     private val _joinable = MutableStateFlow<JoinOffer?>(null)
 
@@ -198,7 +200,7 @@ class CallManager(private val context: Context) : TelecomBridge.Listener {
     }
 
     /** Answers [callId] if it is the call ringing now; a stale action for an earlier call does nothing. */
-    fun answer(callId: String) {
+    fun answer(callId: String, speaker: Boolean? = null) {
         val cur = _state.value as? CallUi.Incoming ?: return
         val info = cur.info
         if (info.callId != callId) {
@@ -207,6 +209,8 @@ class CallManager(private val context: Context) : TelecomBridge.Listener {
         }
         ringer.stop()
         timeoutJob?.cancel()
+        speakerChoice = speaker
+        speaker?.let { prefs.edit { putBoolean(KEY_SPEAKER, it) } }
         _state.value = CallUi.Connecting(info)
         if (telecomActive) telecom.answer()
         CallService.promoteToActive(context)
@@ -323,6 +327,9 @@ class CallManager(private val context: Context) : TelecomBridge.Listener {
     private fun goActive(info: CallInfo) {
         _state.value = CallUi.Active(info, since = SystemClock.elapsedRealtime(), speaker = speakerOn())
         CallService.refresh()
+        // Unless they just chose, a headset keeps the call and otherwise it goes where the last one was.
+        val want = speakerChoice ?: (prefs.getBoolean(KEY_SPEAKER, true) && !onHeadset())
+        if (want != speakerOn()) setSpeaker(want)
     }
 
     // ---------------------------------------------------------------- outgoing (M4)
@@ -455,7 +462,12 @@ class CallManager(private val context: Context) : TelecomBridge.Listener {
 
     fun toggleSpeaker() {
         val cur = _state.value as? CallUi.Active ?: return
-        val on = !cur.speaker
+        prefs.edit { putBoolean(KEY_SPEAKER, !cur.speaker) }
+        setSpeaker(!cur.speaker)
+    }
+
+    private fun setSpeaker(on: Boolean) {
+        val cur = _state.value as? CallUi.Active ?: return
         if (!telecomActive) {
             session?.setSpeaker(on)
             _state.value = cur.copy(speaker = on)
@@ -513,6 +525,13 @@ class CallManager(private val context: Context) : TelecomBridge.Listener {
         Log.i(TAG, "speaker $on through AudioManager: ${if (speaker) "on" else "off"}")
         return speaker
     }
+
+    private fun onHeadset(): Boolean =
+        if (telecomActive) {
+            telecom.endpoint.value?.type.let { it == CallEndpointCompat.TYPE_BLUETOOTH || it == CallEndpointCompat.TYPE_WIRED_HEADSET }
+        } else {
+            session?.onHeadset == true
+        }
 
     private fun speakerOn(): Boolean =
         if (telecomActive) telecom.endpoint.value?.type == CallEndpointCompat.TYPE_SPEAKER else session?.speakerOn == true
@@ -676,6 +695,7 @@ class CallManager(private val context: Context) : TelecomBridge.Listener {
         session?.close()
         session = null
         inRoom = false
+        speakerChoice = null
         if (telecomActive) telecom.disconnect(cause)
         telecomActive = false
         CallService.stop()
@@ -692,6 +712,7 @@ class CallManager(private val context: Context) : TelecomBridge.Listener {
     companion object {
         private const val TAG = "CallManager"
         private const val KEY_LAST_LIVEKIT_URL = "last_livekit_url"
+        private const val KEY_SPEAKER = "speaker"
         private const val CLOCK_SKEW_MS = 5_000L
         private const val RING_WINDOW_MS = 30_000L
         const val ENDED_LINGER_MS = 2_000L

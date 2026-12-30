@@ -12,7 +12,7 @@ YES = "✅ موافق"
 NO = "❌ لأ"
 TIMEOUT_S = 600.0
 
-Post = Callable[[str], Awaitable[str]]
+Post = Callable[..., Awaitable[str]]
 
 
 class Approvals:
@@ -26,11 +26,13 @@ class Approvals:
     def is_answer(msg: dict[str, Any]) -> bool:
         return msg["text"].strip() in (YES, NO)
 
-    async def ask(self, title: str, detail: str) -> bool:
+    async def ask(self, title: str, detail: str, aloud: Callable[[], Awaitable[bool | None]] | None = None) -> bool:
+        """`aloud` listens for the answer in a call: None means it was not given there, and the card stays open."""
         async with self._lock:  # one card at a time
             card = await self._post(f"{CARD}\n{title}\n\n{detail}")
             fut = asyncio.get_running_loop().create_future()
             self._pending[card] = fut
+            ear = asyncio.create_task(self._listen(aloud, card, fut)) if aloud else None
             try:
                 if early := self._early.pop(card, None):
                     await self.answer(early)
@@ -40,6 +42,14 @@ class Approvals:
                 return False
             finally:
                 self._pending.pop(card, None)
+                if ear and not fut.done():
+                    ear.cancel()
+
+    async def _listen(self, aloud: Callable[[], Awaitable[bool | None]], card: str, fut: asyncio.Future[bool]) -> None:
+        said = await aloud()
+        if said is not None and not fut.done():
+            fut.set_result(said)
+            await self._post(f"{YES if said else NO} بصوتك في المكالمة", card)
 
     async def answer(self, msg: dict[str, Any]) -> bool:
         """Takes the user's tap. False if no open card matches."""

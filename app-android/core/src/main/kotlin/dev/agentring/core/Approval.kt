@@ -11,7 +11,10 @@ object Approval {
 
     fun expired(card: Message, now: Long): Boolean = now - card.createdAt >= TIMEOUT_MS
 
-    /** The user's first answer to this card, or null while it is open. */
+    /** The first answer to this card, or null while it is open. The runner writes the one the user gave aloud in a call. */
     fun answer(card: Message, messages: List<Message>): String? =
-        messages.firstOrNull { !it.fromAgent && it.replyTo == card.msgId && (it.text == YES || it.text == NO) }?.text
+        messages.firstNotNullOfOrNull { m ->
+            if (m.replyTo != card.msgId) null
+            else listOf(YES, NO).firstOrNull { if (m.fromAgent) m.text.startsWith(it) else m.text == it }
+        }
 }

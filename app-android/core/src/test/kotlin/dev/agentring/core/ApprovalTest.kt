@@ -26,6 +26,12 @@ class ApprovalTest {
     }
 
     @Test
+    fun answeredAloud() {
+        assertEquals(Approval.YES, Approval.answer(card, listOf(card, msg("a2", Message.FROM_AGENT, Approval.YES + " بصوتك", "c1"))))
+        assertNull(Approval.answer(card, listOf(card, msg("a3", Message.FROM_AGENT, "تمام", "c1"))))
+    }
+
+    @Test
     fun expires() {
         assertFalse(Approval.expired(card, 1_000 + Approval.TIMEOUT_MS - 1))
         assertTrue(Approval.expired(card, 1_000 + Approval.TIMEOUT_MS))

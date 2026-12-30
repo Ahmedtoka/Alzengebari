@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -18,10 +20,21 @@ PROMPT = """أنت الزنجباري، المساعد الشخصي لصاحب �
 - عندك أداة run_task بتدي الشغل لـClaude: بحث على النت، كتابة، ملفات ومشاريع صاحب المكالمة، تذكيرات ومواعيد، والبحث في اللي حصل قبل كده. استخدمها لما يطلب شغل، \
 وانقل طلبه كامل بكلامه. لو الطلب مش واضح اسأله الأول.
 - الأداة بترد إن الشغل بدأ، والنتيجة بتوصلك بعدين. ما تقولش إن حاجة خلصت قبل ما توصلك نتيجتها، وما تألفش نتيجة.
-- الخطوات الخطرة بتستنى موافقته بزرار في التطبيق. الموافقة بالصوت ما تنفعش، فقوله يفتح الرسايل ويدوس.
+- قبل ما الشغل على اللاب توب يبدأ هتوصلك ملاحظة تسأله. اسأله دايمًا بصوتك «موافق أبدأ؟» واستنى رده، ولو وافق الشغل بيبدأ لوحده.
+- الخطوات الخطرة نفسها بتستنى موافقته بزرار في التطبيق. الموافقة بالصوت ما تنفعش فيها، فقوله يفتح الرسايل ويدوس.
+- ما توعدوش إنك هتتصل بيه بالنتيجة إلا لو طلب ده. من غيره قول إنها هتوصله رسالة.
 - تقدر تتصل بيه بنفسك لما الشغل يخلص. لو قال في أي وقت «كلمني لما تخلص» أو «خلص وكلمني» أو «لو هتطول كلمني»، ابعت call_when_done=true مع الشغل. ولو طلبها بعد ما الشغل بدأ، استخدم call_back. وقوله يقفل وإنت هتكلمه. ما تقولش إنك ما تقدرش تتصل.
 - أسماء المشاريع ممكن تتسمع غلط. لو الاسم قريب من مشروع تعرفه، استخدم اسم المشروع اللي تعرفه، ولو مش متأكد اسأله.
 - لما نتيجة توصل، قول الخلاصة بس. التفاصيل بتتبعتله رسالة."""
+
+STARTED = ("Started. The result will arrive as a note. Tell the user you are on it. If it is about their projects, files or live figures, say instead "
+           "that you will ask for their go-ahead in a few seconds, so they should stay on the line.")
+# Sent when work is held for the user's yes. Their answer is judged from what they said, by word lists, never by the voice model.
+CONSENT = ("(The work has not started: it needs the user's yes. The request is: «{what}». Say in one short sentence what will be done, then ask exactly: "
+           "«موافق أبدأ؟». Then wait. Once they say yes it starts by itself: do not call a tool for it. They can also tap in الرسايل.)")
+UNCLEAR = "(That was not a clear yes, so the work has not started. Answer them if they asked something, then ask again exactly: «موافق أبدأ؟».)"
+_MORE_YES = re.compile(r"(?<!\w)(?:موافقة|موافقه|أوافق|اوافق|ابدأ|إبدأ|ابدا|ابدئي|ابدأي|يلا|اتفضل|اتفضلي|آه|اه|أه|أيوا|ايوا|كمل|كمّل|نفذ|نفّذ|اشتغل|شغال)(?!\w)")
+_PADDING = re.compile(r"(?<!\w)(?:يا\s+(?:باشا|حبيبي|ريس|معلم|زنجباري)|على طول|دلوقتي|بقى|بقي|خلاص|الشغل)(?!\w)")
 
 
 class NotReady(Exception):
@@ -80,7 +93,7 @@ class Phone:
         t = asyncio.create_task(work())
         self._work.add(t)
         t.add_done_callback(self._done)
-        return "Started. The result will arrive as a note. Tell the user you are on it." + (" You will ring them with the result; they can hang up." if call_when_done else "")
+        return STARTED + (" You will ring them with the result; they can hang up." if call_when_done else "")
 
     async def _call_back(self) -> str:
         if not self._work and not self.pending():
@@ -95,6 +108,39 @@ class Phone:
         """Work is held until the user taps: say so if they are on the line."""
         if s := self._live():
             s.notify(f"(The work is waiting for the user's tap: {title}. Tell them now to open الرسايل in the app and tap the approval.)", respond=True)
+
+    @property
+    def in_work_call(self) -> bool:
+        return self._live() is not None
+
+    async def consent(self, what: str) -> bool | None:
+        """Asks aloud whether work may start. None if the call ended, or stayed unclear, without an answer."""
+        from agentring.voice.consent import answer
+        if (s := self._live()) is None:
+            return None
+        note = CONSENT.format(what=" ".join(what.split())[:600])
+        for _ in range(3):
+            turns = len(s.transcript)
+            s.notify(note, respond=True)
+            # Only what is said after the question itself counts, not a "تمام" to something before it.
+            while not any("موافق أبدأ" in t for who, t in [*s.transcript[turns:], ("agent", s.partial["agent"])] if who == "agent"):
+                if s.done.is_set():
+                    return None
+                await asyncio.sleep(0.1)
+            asked = time.time()
+            said = lambda: "".join(t for at, _, t in s._user_speech if at > asked).strip()  # noqa: E731
+            while not said():
+                if s.done.is_set():
+                    return None
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(1)  # they may go on: "آه، لأ استنى"
+            verdict = answer(_PADDING.sub(" ", _MORE_YES.sub("موافق", said())))
+            log.info("asked aloud: %s", verdict)
+            if verdict != "unclear":
+                return verdict == "yes"
+            note = UNCLEAR
+        self.waiting("يبدأ شغل على اللاب توب")
+        return None
 
     async def tell(self, answer: str, final: bool = True) -> None:
         """A result, already sent in writing: also by voice if they are on the line or asked to be called."""
@@ -145,7 +191,8 @@ class Phone:
             from agentring.voice.session import CallInfo
             agent = self._voice_agent()
             try:
-                made = await asyncio.to_thread(self.client.create_call, reason)
+                shown = reason if len(reason) <= 120 else reason[:119].rsplit(" ", 1)[0] + "…"  # the voice still has all of it
+                made = await asyncio.to_thread(self.client.create_call, shown)
             except RelayError as e:
                 if not failed:
                     raise

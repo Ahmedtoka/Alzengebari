@@ -100,7 +100,9 @@
     <string name="call_decline">ارفض</string>
     <string name="call_hang_up">اقفل</string>
     <string name="call_mute">كتم</string>
-    <string name="call_speaker">سماعة</string>
+    <string name="call_speaker">اسبيكر</string>
+    <string name="call_answer_ear">رد سماعة</string>
+    <string name="call_answer_speaker">رد اسبيكر</string>
     <string name="call_urgent">مستعجل</string>
     <string name="call_ended">المكالمة انتهت</string>
     <string name="call_ended_by_agent">المساعد قفل المكالمة</string>

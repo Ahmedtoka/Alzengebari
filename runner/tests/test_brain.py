@@ -477,3 +477,47 @@ def test_reports_are_fixed_commands(tmp_path):
     with pytest.raises(RuntimeError):
         asyncio.run(reports.run(live["bad"]))
     assert not reports.load({})
+
+
+def test_a_yes_said_in_a_call_starts_laptop_work(tmp_path):
+    from types import SimpleNamespace
+    from alzengebari_runner.policy import START_WORK
+
+    async def go(replies, title=START_WORK, tap=False):
+        r, relay, store, say = make()
+        links = []
+        post = relay.post_message
+        relay.post_message = lambda text, reply_to=None: (links.append((text, reply_to)), post(text))[1]
+        p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        s = p.session = SimpleNamespace(done=asyncio.Event(), transcript=[], partial={"agent": "", "user": ""}, _user_speech=[], notes=[])
+        s._user_speech.append((__import__("time").time(), 0, "موافق"))  # said before the question: does not count
+
+        def notify(text, **k):
+            s.notes.append(text)
+
+            async def talk():
+                await asyncio.sleep(0.05)
+                s.transcript.append(("agent", "هشوف الملفات. موافق أبدأ؟"))
+                await asyncio.sleep(0.25)
+                if replies:
+                    s._user_speech.append((__import__("time").time(), 0, replies.pop(0)))
+                else:
+                    s.done.set()
+            asyncio.create_task(talk())
+        s.notify = notify
+        t = asyncio.create_task(r.ask(title, "شوف الملفات"))
+        done, _ = await asyncio.wait([t], timeout=4.5)
+        await asyncio.sleep(0.02)
+        ok = t.result() if done else None
+        t.cancel()
+        return ok, links, s.notes
+
+    async def all_of():
+        return await asyncio.gather(go(["موافق."]), go(["آه يا باشا، ابدأ."]), go(["لأ، استنى"]), go(["هو هيعمل إيه؟", "موافق"]), go([]),
+                                    go(["موافق"], title="يشغّل أمر"))
+    yes, warm, no, twice, gone, tap = asyncio.run(all_of())
+    assert yes[0] is True and yes[1][1][0].startswith("✅ موافق") and yes[1][1][1]  # tied to its card, so the app closes it
+    assert warm[0] is True and no[0] is False and no[1][1][0].startswith("❌ لأ")
+    assert twice[0] is True and "again" in twice[2][1]
+    assert gone[0] is None and len(gone[1]) == 1  # they hung up: the card still waits
+    assert tap[0] is None and "tap" in tap[2][0]  # a risky step is never approved by voice
