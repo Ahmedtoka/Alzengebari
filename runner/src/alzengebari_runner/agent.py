@@ -49,7 +49,8 @@ The laptop is {state}. It can also read the user's last Claude chat on a project
 CHATS = """
 - The user also works on these projects in Claude Code chats on this computer. When they mention "آخر شات", the last chat, or \
 continuing where a project stopped, call last_chat with the project's folder first, then do what they ask.
-- When they ask how things stand now on a live system, use live_report if it is there and one fits. Never reach a live system another way."""
+- When they ask how things stand now on a live system, use live_report if it is there and one fits. Never reach a live system another way. \
+If a report covers a project's latest changes, use it for that and run no command: a command would keep them waiting for a tap."""
 CAN_CALL = "- When the user asks you to call or ring them, use call_me once. Otherwise answer in writing."
 CANNOT_CALL = "- You cannot make phone calls yet: the ElevenLabs key is missing. If asked to call, say so."
 
@@ -103,7 +104,7 @@ class Agent:
             p = self.policy._inside(args.get("folder"))
             text = await asyncio.to_thread(last_chat, p) if p else "Not an allowed folder."
             return {"content": [{"type": "text", "text": text}]}
-        @tool("live_report", "Current figures from one of the user's live systems, read only. The reports:\n"
+        @tool("live_report", "A fixed report the user set up, read only: current figures from a live system, or what changed in a project. The reports:\n"
               + "\n".join(f"- {n}: {r.about}" for n, r in self.live.items()),
               {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "enum": list(self.live)}}})
         async def report(args: dict[str, Any]) -> dict[str, Any]:
