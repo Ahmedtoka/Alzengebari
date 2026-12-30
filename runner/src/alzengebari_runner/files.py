@@ -65,6 +65,25 @@ def transcribe(key: str, name: str, data: bytes, *, transport: httpx.BaseTranspo
     return str(r.json().get("text", "")).strip()
 
 
+def transcribe_talk(key: str, path: Path, *, transport: httpx.BaseTransport | None = None) -> str:
+    """A long recording of several people, one line for each time the speaker changes."""
+    with path.open("rb") as f, httpx.Client(timeout=httpx.Timeout(60, read=1800, write=600), transport=transport) as http:
+        r = http.post("https://api.elevenlabs.io/v1/speech-to-text", headers={"xi-api-key": key},
+                      data={"model_id": "scribe_v3", "tag_audio_events": "false", "diarize": "true"}, files={"file": ("meeting.wav", f)})
+    if r.status_code != 200:
+        raise RuntimeError(f"transcription failed: HTTP {r.status_code}")
+    names: dict[str, int] = {}
+    lines: list[tuple[int, str]] = []
+    for w in r.json().get("words", []):
+        if w.get("type") == "audio_event":
+            continue
+        who = names.setdefault(str(w.get("speaker_id")), len(names) + 1)
+        if not lines or (lines[-1][0] != who and w.get("type") == "word"):
+            lines.append((who, ""))
+        lines[-1] = (lines[-1][0], lines[-1][1] + str(w.get("text", "")))
+    return "\n".join(f"متكلم {who}: {t.strip()}" for who, t in lines if t.strip()) or str(r.json().get("text", "")).strip()
+
+
 def request(words: str, shared: list[str]) -> str:
     """The prompt: what the user wants, then what they shared, which cannot close its own fence."""
     if not shared:

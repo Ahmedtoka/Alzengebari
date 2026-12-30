@@ -22,7 +22,7 @@ from agentring.relay_client import RelayClient, RelayError  # noqa: E402
 from agentring.store import Store  # noqa: E402
 from agentring.sync import FatalSyncError, catch_up, run_ws  # noqa: E402
 
-from . import files, reports  # noqa: E402
+from . import chats, files, mind, reports, sheets  # noqa: E402
 from .agent import Agent  # noqa: E402
 from .approvals import CARD, Approvals  # noqa: E402
 from .journal import Journal  # noqa: E402
@@ -82,6 +82,8 @@ class Runner:
         self.line: LaptopLine | None = None
         self.panel: Panel | None = None
         self.policy: Policy | None = None
+        self.meetings: Path | None = None
+        self._sending: set[asyncio.Task[Any]] = set()
         self.laptop_jobs: set[asyncio.Task[Any]] = set()
         self.approvals = Approvals(self.post, self.trusted)
         self.agent: Runs | None = None
@@ -173,6 +175,9 @@ class Runner:
     def laptop_changed(self, up: bool) -> None:
         self.journal.add("laptop", "اللاب توب اتوصّل" if up else "اللاب توب فصل")
         if up:
+            t = asyncio.create_task(self._send_chats())
+            self._sending.add(t)
+            t.add_done_callback(self._sending.discard)
             for t in self.journal.tasks():
                 self._start_task(t["id"], t["text"])
 
@@ -182,10 +187,51 @@ class Runner:
         self.laptop_jobs.add(t)
         t.add_done_callback(self.laptop_jobs.discard)
 
+    async def meeting(self, when: str, seconds: float, talk: str) -> None:
+        """A meeting that was recorded in a call: kept as a file, summarised, sent, and remembered."""
+        assert self.meetings
+        p = self.meetings / f"{when}.md"
+        head = f"# ميتينج {when}\n\nالمدة: {max(1, round(seconds / 60))} دقيقة\n"
+        await asyncio.to_thread(p.write_text, f"{head}\n## الكلام\n{talk}\n", "utf-8")
+        self.read_outside()  # other people's words
+        ask = (f"الميتينج اللي كنت بسجله خلص. اكتبلي بالمصري: عنوان قصير في أول سطر، وبعده الملخص في كام نقطة، والقرارات، والمطلوب ومين عليه إيه وإمتى، "
+               f"والحاجات اللي لسه مفتوحة. اكتب اللي اتقال بس، ولو حاجة مش واضحة قول إنها مش واضحة. ما تعملش أي حاجة من اللي اتقال. الكلام كله محفوظ في {p}")
+        summary = await self.execute(files.request(ask, [talk[:200_000]]), "meeting")
+        self.store.set_state("running", "")
+        await asyncio.to_thread(p.write_text, f"{head}\n## الملخص\n{summary}\n\n## الكلام\n{talk}\n", "utf-8")
+        self.journal.add("meeting", f"ميتينج {when}: {summary.strip().splitlines()[0][:120] if summary.strip() else ''}", summary)
+        await self.reply(f"📝 ميتينج {when[:16]}\n{summary}")
+        self.journal.set("chats", json.dumps([*json.loads(self.journal.get("chats") or "[]"), p.name], ensure_ascii=False))
+        await self._send_chats()
+
+    async def _send_chats(self) -> None:
+        """Meetings the Claude app on the laptop does not have yet."""
+        if not self.line:
+            return
+        for name in json.loads(self.journal.get("chats") or "[]"):
+            p = self.meetings / name if self.meetings else None
+            try:
+                if p and p.is_file():
+                    await self.line.chat(name, await asyncio.to_thread(p.read_bytes))
+            except Offline:
+                return
+            self.journal.set("chats", json.dumps([n for n in json.loads(self.journal.get("chats") or "[]") if n != name], ensure_ascii=False))
+
+    def _sent_along(self, request: str) -> list[tuple[str, bytes]]:
+        """The Inbox files a request names under its FILES line, to go with it."""
+        names = request.rpartition(mind.FILES)[2].split(" | ") if mind.FILES in request else []
+        out, total = [], 0
+        for n in names[:files.MAX_FILES]:
+            p = self.inbox / files.safe_name(n.strip()) if self.inbox else None
+            if p and p.is_file() and (total := total + p.stat().st_size) <= files.MAX_BYTES:
+                out.append((p.name, p.read_bytes()))
+        return out
+
     async def _laptop_task(self, tid: int, request: str) -> None:
         assert self.line
         try:
-            answer = await self.line.run(request)
+            sent = await asyncio.to_thread(self._sent_along, request)
+            answer = await (self.line.run(request, sent) if sent else self.line.run(request))
         except Offline:
             answer = "اللاب توب فصل وهو شغال على طلبك، فما كملش. اللي اتعمل قبلها فضل زي ما هو. ابعته تاني لو عايزه."
         except asyncio.CancelledError:
@@ -385,6 +431,13 @@ class Runner:
             p = await asyncio.to_thread(files.save, self.inbox, name, data)
             parts.append(f"File: {p}")
             self.journal.add("file", f"ملف منك: {p.name}", str(p))
+            if p.suffix.lower() in (".xlsx", ".xlsm"):
+                try:
+                    for sheet, table in await asyncio.to_thread(sheets.to_csv, data):
+                        c = await asyncio.to_thread(files.save, self.inbox, f"{p.stem} - {sheet}.csv", table.encode("utf-8"))
+                        parts.append(f"Its sheet «{sheet}» as text: {c} ({table.count(chr(10))} rows)")
+                except ValueError as e:
+                    parts.append(f"(This sheet could not be opened: {e}. Tell the user.)")
             if p.suffix.lower() in files.AUDIO:
                 key = self.phone.key() if self.phone else None
                 try:
@@ -495,6 +548,8 @@ async def serve(cfg: dict[str, Any]) -> None:
             return (f"\n- دلوقتي {datetime.now():%A %Y-%m-%d %H:%M}.\nاللي تعرفه عن صاحب المكالمة:\n{journal.about_user()}")
         r.phone = Phone(client, r.reply, spoken, about=about, note=journal.add, voice=cfg.get("elevenlabs_voice_id"), state_file=HOME / "elevenlabs.json",
                         key_file=Path(cfg.get("elevenlabs_key_file") or HOME / "elevenlabs.txt"))
+        r.meetings = r.phone.meetings = Path(cfg["folders"][0]) / "Meetings"
+        r.phone.on_meeting = r.meeting
         r.phone.pending = lambda: bool(r.laptop_jobs or journal.tasks())
         policy = Policy([Path(f) for f in cfg["folders"]], [t for t in TOOLS if t != "Bash"] if server else TOOLS)
         r.policy, policy.outside = policy, bool(store.get_state("outside"))
@@ -509,6 +564,8 @@ async def serve(cfg: dict[str, Any]) -> None:
                 log.warning("relay not reachable yet: %s", e)
                 await asyncio.sleep(15)
         worker = asyncio.create_task(r.work())
+        for raw in sorted(r.meetings.glob("*.pcm")):  # recorded, but we stopped before writing it out
+            r.phone._keep(r.phone.write_out(raw, raw.stat().st_size / 32000, []))
         listener = asyncio.create_task(run_ws(client, s.api_key, store, r.on_event))
         others = {asyncio.create_task(c) for c in (r.clock(), *extra)}
         done, rest = await asyncio.wait({worker, listener, *others}, return_when=asyncio.FIRST_COMPLETED)
@@ -532,7 +589,12 @@ async def serve_laptop(cfg: dict[str, Any]) -> None:
             finally:
                 state.set_state("outside", "1" if policy.outside else "")
             return answer
-    line = Laptop(cfg["link_url"], Path(cfg["laptop_token_file"]).read_text().strip(), cfg["folders"], execute, lambda: policy.outside)
+    line = Laptop(cfg["link_url"], Path(cfg["laptop_token_file"]).read_text().strip(), cfg["folders"], execute, lambda: policy.outside, Path(cfg["folders"][0]) / "Inbox")
+
+    async def keep_chat(name: str, data: bytes) -> None:
+        await asyncio.to_thread(chats.meeting_chat, Path(cfg["folders"][0]) / "Meetings", name, data)
+        log.info("a meeting was put in the Claude app")
+    line.keep_chat = keep_chat
     policy = Policy([Path(f) for f in cfg["folders"]])
     agent = Agent(policy, line, cfg.get("model"), send=line.send_file, note=line.note, live=reports.load(cfg))
     await line.stay()

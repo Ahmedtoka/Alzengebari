@@ -13,11 +13,18 @@ from .journal import Journal
 
 NAMES = ["remember", "forget", "search_log", "remind", "list_reminders", "cancel_reminder"]
 LAPTOP = "run_on_laptop"
+FILES = "\nFILES SENT ALONG: "
 MIND = {f"mcp__phone__{n}" for n in [*NAMES, LAPTOP]}
 
 
 def _say(text: str, bad: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], **({"is_error": True} if bad else {})}
+
+
+def with_files(a: dict[str, Any]) -> str:
+    """A request for the laptop and the shared files that go with it, as one text: the user approves both."""
+    names = [str(n).replace("\\", "/").rsplit("/", 1)[-1] for n in a.get("files") or []]
+    return str(a.get("request", "")).replace(FILES, " ") + (FILES + " | ".join(names) if names else "")
 
 
 def tools(j: Journal, laptop: Callable[[str], str] | None) -> list[Any]:
@@ -66,8 +73,10 @@ def tools(j: Journal, laptop: Callable[[str], str] | None) -> list[Any]:
     out = [remember, forget, search_log, remind, list_reminders, cancel_reminder]
     if laptop:
         @tool(LAPTOP, "Hand work on the user's projects and files to Claude on their laptop. It runs in the background and the result "
-              "goes to the user by itself. If the laptop is off, the work waits until it is on.", {"request": str})
+              "goes to the user by itself. If the laptop is off, the work waits until it is on. files: names of files the user shared (in the Inbox "
+              "folder) that the work needs, for example a sheet to compare with a system's figures; for a sheet send its .csv files.",
+              {"type": "object", "required": ["request"], "properties": {"request": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}}}})
         async def run_on_laptop(a: dict[str, Any]) -> dict[str, Any]:
-            return _say(laptop(str(a["request"])))
+            return _say(laptop(with_files(a)))
         out.append(run_on_laptop)
     return out

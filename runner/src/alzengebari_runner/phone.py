@@ -12,6 +12,8 @@ from typing import Any
 
 from agentring.relay_client import RelayClient, RelayError
 
+from . import files, meeting
+
 log = logging.getLogger("alzengebari.phone")
 
 PROMPT = """أنت الزنجباري، المساعد الشخصي لصاحب المكالمة، وبتكلمه في التليفون.
@@ -28,6 +30,7 @@ PROMPT = """أنت الزنجباري، المساعد الشخصي لصاحب �
 - لو طلب تعديل في التطبيق أو فيك إنت، قوله يطلبه من كلود على اللاب توب. ما تألفش إعدادات أو شاشات مش متأكد إنها موجودة.
 - لما نتيجة توصل، قول الخلاصة بس. التفاصيل بتتبعتله رسالة.
 - الساعة قولها زي ما الناس بتقولها: 4:20 «أربعة وتلت»، 4:30 «أربعة ونص»، 4:59 «خمسة إلا دقيقة». ما تقولش «أربعة وعشرين».
+- لو قال إنه هيبدأ ميتينج أو اجتماع أو عايزك تسجّل، استخدم start_meeting على طول، وبعدها قول «حاضر، بسجّل» بس (بالاسم اللي بيحبه) واسكت خالص. مش محتاجة موافقة. لما يقول «خلصنا الميتينج» المكالمة بتقفل لوحدها والملخص بيوصله رسالة.
 - لو قالك اقفل، رد بكلمتين بس («حاضر، سلام»، أو الرد اللي هو طلبه منك قبل كده) واقفل على طول بأداة end_call، حتى لو لسه فيه شغل أو سؤال مستني: هترن عليه بيه. ما تطلبش منه هو يقفل، وما تعيدش الخلاصة، وما تزودش حاجة.
 - «اقفل إنت» ساعات بتتسمع غلط: «إيه فرنت»، «الفرينت»، «فرونت إند»، «أفل إنت»، «قفل إنت». لو سمعت حاجة زي كده بعد ما قلت النتيجة، ومالهاش علاقة بالكلام اللي قبلها، اعتبرها «اقفل» واقفل، وما تشرحش الفرونت إند."""
 
@@ -86,6 +89,9 @@ class Phone:
         self._calls: set[asyncio.Task[Any]] = set()
         self.held = False  # work is waiting for their yes
         self._told: tuple[Any, float] = (None, 0.0)  # the call a final result was last given in, and when
+        self.meetings: Path | None = None  # where recordings go; None: not available here
+        self.on_meeting: Callable[[str, float, str], Awaitable[None]] | None = None  # (when, seconds, transcript)
+        self.recorder: meeting.Recorder | None = None
         self._counted = 0.0  # an answer given before this has been used
         self.pending: Callable[[], bool] = lambda: False  # work handed on, whose result is still to come
 
@@ -113,7 +119,10 @@ class Phone:
                         "call_when_done": {"type": "boolean", "description": "True if the user said anywhere to be called or phoned when it is done, such as كلمني لما تخلص or خلص وكلمني or لو هتطول كلمني. Otherwise false."}}})
         back = Tool("call_back", "Ring the user when the work now going on is finished, to tell them its result. Use it when they ask to be "
                     "called with the result.", self._call_back, {"type": "object", "properties": {}})
-        return VoiceAgent(lambda: ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice), PROMPT + self.about(), [task, back])
+        meet = Tool("start_meeting", "The user is starting a meeting now: from here the call only records, silently, until they say the meeting is over.",
+                    self._start_meeting, {"type": "object", "properties": {}})
+        extra = [meet] if self.meetings else []
+        return VoiceAgent(lambda: ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice), PROMPT + self.about(), [task, back, *extra])
 
     async def _run_task(self, request: str, call_when_done: bool = False) -> str:
         from agentring.voice.tools import current_session
@@ -143,7 +152,73 @@ class Phone:
             return NOT_YET
         return "You will ring them with the result. Tell them they can hang up."
 
+    async def _start_meeting(self) -> str:
+        from agentring.voice.tools import current_session
+        if self.recorder or self.meetings is None:
+            return "Already recording."
+        s, rec = current_session(), meeting.Recorder(self.meetings)
+        self.recorder = rec
+        self._keep(self._record(s, rec))
+        return "It records as soon as you stop talking. Say only that you are recording, in two or three words, then nothing more."
+
+    def _keep(self, work: Any) -> None:
+        t = asyncio.create_task(work)
+        self._calls.add(t)
+        t.add_done_callback(self._rang)
+
+    async def _record(self, s: Any, rec: meeting.Recorder) -> None:
+        """Runs beside the call. The words of each piece are only used to hear the end, or if the whole recording cannot be written out."""
+        try:
+            await s.listen_only(rec.feed)
+            log.info("recording a meeting")
+            while not s.done.is_set():
+                piece = rec.piece()
+                if piece is None:
+                    await asyncio.sleep(0.2)
+                    continue
+                try:
+                    said = await asyncio.to_thread(files.transcribe, self.key() or "", "piece.wav", meeting.wav(piece))
+                except Exception as e:
+                    log.warning("a piece could not be written out: %s", type(e).__name__)
+                    continue
+                rec.heard.append(said)
+                if meeting.is_over(said):
+                    log.info("the meeting is over")
+                    s.finish("meeting_over")
+            await s.done.wait()
+        finally:
+            rec.close()
+            self.recorder = None
+        await self.write_out(rec.path, rec.seconds, rec.heard)
+
+    async def write_out(self, raw: Path, seconds: float, heard: list[str]) -> None:
+        """A finished recording as text. The sound is deleted once its text is safe."""
+        when = raw.stem
+        if seconds < 3:
+            raw.unlink(missing_ok=True)
+            await self.post("الميتينج ما اتسجلش فيه كلام.")
+            return
+        await self.post(f"الميتينج خلص ({max(1, round(seconds / 60))} دقيقة). بكتب الكلام وألخصه.")
+        sound = await asyncio.to_thread(meeting.to_wav, raw)
+        try:
+            text = await asyncio.to_thread(files.transcribe_talk, self.key() or "", sound)
+            whole = True
+        except Exception as e:
+            log.warning("the meeting could not be written out whole: %s", e)
+            text, whole = "\n".join(heard), False
+        sound.unlink(missing_ok=True)
+        if not text.strip():
+            await self.post("ما قدرتش أكتب كلام الميتينج. التسجيل محفوظ عندي وهجرب تاني لما أشتغل من جديد." if not whole else "الميتينج ما اتسمعش فيه كلام واضح.")
+            if whole:
+                raw.unlink(missing_ok=True)
+            return
+        if self.on_meeting:
+            await self.on_meeting(when, seconds, text if whole else "(كتابة سريعة من غير أسماء المتكلمين، وممكن يكون ناقصها حتت)\n" + text)
+        raw.unlink(missing_ok=True)
+
     def _live(self) -> Any:
+        if self.recorder:  # in a meeting nobody can be asked or told anything
+            return None
         return self.session if self.session is not None and not self.session.done.is_set() else None
 
     def waiting(self, title: str) -> None:
@@ -224,9 +299,7 @@ class Phone:
                 finally:  # not answered, or it ended without an answer
                     if not reply.done():
                         reply.set_result(None)
-            t = asyncio.create_task(ring())  # goes on after the answer: they may want to say more
-            self._calls.add(t)
-            t.add_done_callback(self._rang)
+            self._keep(ring())  # goes on after the answer: they may want to say more
             got = await reply
         else:
             return None
@@ -238,7 +311,7 @@ class Phone:
     def _rang(self, t: asyncio.Task[Any]) -> None:
         self._calls.discard(t)
         if not t.cancelled() and t.exception():
-            log.error("a call to ask failed", exc_info=t.exception())
+            log.error("work beside a call failed", exc_info=t.exception())
 
     async def _ask_aloud(self, s: Any, note: str, title: str = "يبدأ شغل على اللاب توب", within: float | None = None, opening: bool = False) -> bool | None:
         """`opening`: the call was made to ask this, so the voice already has the note."""

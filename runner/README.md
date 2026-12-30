@@ -80,3 +80,9 @@ Claude picks a name and nothing else, so write the command to be read only by it
 ## Saying yes in a call
 
 Starting work on the laptop can be approved aloud: the voice asks «موافق أبدأ؟» and the work starts only if what the user says after that is a clear yes, judged by word lists. No card is sent while they are on the call. If work asked for in a call later reaches a step that needs approval (a command, replacing a file), the voice says what the step does and asks the same way, ringing the user if they have hung up; each step needs its own yes. Without an answer a card is sent, and if that runs out after 10 minutes the user gets a message, not a call. Work asked for in writing is approved with a tap.
+
+## Meetings, sheets and projects
+
+- **Meetings.** Say in a call that a meeting is starting. The voice says it is recording and is then disconnected; the call only records until someone says «خلصنا الميتينج» or hangs up. The recording is written out by ElevenLabs, summarised, sent as a message and kept in the `Meetings` folder, and the laptop opens a chat with it in the Claude app. The sound is deleted once its text is saved. Tell the people in the room that they are being recorded.
+- **Sheets.** A shared `.xlsx` file is also saved as one `.csv` per sheet, and can go along with work for the laptop.
+- **Projects.** The laptop can say which projects had Claude chats in the last days: names, times and chat titles only.

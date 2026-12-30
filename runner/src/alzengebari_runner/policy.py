@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from .mind import LAPTOP, MIND
+from .mind import LAPTOP, MIND, with_files
 
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "WebSearch", "WebFetch"]
 
@@ -28,6 +28,7 @@ SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*
                   for e in ("txt", "md", "csv", "xls", "xlsx", "html", "json", "log", "yml", "yaml", "ini", "conf"))]
 CALL_ME = "mcp__phone__call_me"
 LAST_CHAT = "mcp__phone__last_chat"
+PROJECTS = "mcp__phone__recent_projects"
 START_WORK = "يبدأ شغل على اللاب توب"  # the one step the user can also approve aloud in a call
 REPORT = "mcp__phone__live_report"
 _URL = re.compile(r"https?://[^\s\"'<>\\)\]}،؛]+")
@@ -107,6 +108,8 @@ class Policy:
             return self._ask("يشغّل أمر على اللاب توب", f"{why}\n\nالأمر بالظبط:\n{command}" if why and command.strip() else command)
         if tool == REPORT:  # a fixed command the owner wrote down on this computer
             return Decision("allow") if args.get("name") in self.reports else Decision("deny", detail="no such report")
+        if tool == PROJECTS:  # names and times only
+            return Decision("allow")
         if tool == LAST_CHAT:
             return Decision("allow") if self._inside(args.get("folder")) else Decision("deny", detail="outside the allowed folders")
         if tool == SEND_FILE:  # to the user's own phone; same limits as reading it
@@ -116,7 +119,7 @@ class Policy:
     def _mind(self, name: str, args: dict[str, Any]) -> Decision:
         """What would outlive a conversation that a web page or a shared file could have steered."""
         if name == LAPTOP:
-            return self._ask(START_WORK, str(args.get("request", "")))
+            return self._ask(START_WORK, with_files(args))
         if name == "remind" and args.get("how") == "task":
             return self._ask("يحدد شغل يتعمل لوحده في ميعاد", f"{args.get('at', '')} {args.get('repeat', '')}\n{args.get('text', '')}")
         if name == "remember":

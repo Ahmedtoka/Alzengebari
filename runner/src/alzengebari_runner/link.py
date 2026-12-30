@@ -21,6 +21,8 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
+from . import files
+
 log = logging.getLogger("alzengebari.link")
 MAX_FRAME = 40 * 1024 * 1024
 
@@ -109,7 +111,16 @@ class LaptopLine:
         except ConnectionClosed:
             log.warning("the laptop left before its answer")
 
-    async def run(self, text: str) -> str:
+    async def chat(self, name: str, data: bytes) -> None:
+        """Puts a finished meeting into the user's Claude app, as a chat of its own."""
+        if not self.ws:
+            raise Offline
+        try:
+            await self.ws.send(json.dumps({"type": "chat", "name": name, "data": base64.b64encode(data).decode()}))
+        except (OSError, ConnectionClosed) as e:
+            raise Offline from e
+
+    async def run(self, text: str, sent: list[tuple[str, bytes]] | None = None) -> str:
         """Runs a request on the laptop. Raises Offline when it is away or leaves midway."""
         if not self.ws:
             raise Offline
@@ -117,7 +128,8 @@ class LaptopLine:
         fut = self._waiting[rid] = asyncio.get_running_loop().create_future()
         try:
             try:
-                await ws.send(json.dumps({"type": "run", "id": rid, "text": text}))
+                await ws.send(json.dumps({"type": "run", "id": rid, "text": text, "files": [
+                    {"name": n, "data": base64.b64encode(d).decode()} for n, d in sent or []]}))
                 return await fut
             except asyncio.CancelledError:
                 with contextlib.suppress(ConnectionClosed, OSError):
@@ -133,9 +145,12 @@ class Laptop:
     """The laptop's end."""
 
     def __init__(self, url: str, token: str, folders: list[str], execute: Callable[[str], Awaitable[str]],
-                 outside: Callable[[], bool] = lambda: False):
+                 outside: Callable[[], bool] = lambda: False, inbox: Path | None = None):
         self.url, self.token, self.folders, self.execute, self.outside = url, token, folders, execute, outside
         self.ws: Any = None
+        self.inbox = inbox
+        self.keep_chat: Callable[[str, bytes], Awaitable[None]] | None = None
+        self._chats: set[asyncio.Task[Any]] = set()
         self._waiting: dict[str, asyncio.Future[bool]] = {}
         self._jobs: dict[str, asyncio.Task[Any]] = {}
         self.expired = False  # the last approval asked for ran out of time
@@ -166,8 +181,11 @@ class Laptop:
             t = asyncio.ensure_future(self.ws.send(json.dumps({"type": "note", "kind": kind, "title": title, "detail": detail})))
             t.add_done_callback(lambda t: t.cancelled() or t.exception())
 
-    async def _run(self, ws: Any, rid: str, text: str) -> None:
+    async def _run(self, ws: Any, rid: str, text: str, sent: list[dict[str, str]]) -> None:
         try:
+            if sent and self.inbox:
+                paths = [str(await asyncio.to_thread(files.save, self.inbox, str(f["name"]), base64.b64decode(f["data"]))) for f in sent]
+                text = files.request(text, ["Files the user shared, saved here:\n" + "\n".join(paths)])
             answer = await self.execute(text)
         except Exception as e:
             log.exception("work failed")
@@ -176,6 +194,13 @@ class Laptop:
             await ws.send(json.dumps({"type": "done", "id": rid, "answer": answer, "outside": self.outside()}))
         except Exception:
             log.warning("the answer could not be sent")
+
+    async def _chat(self, name: str, data: bytes) -> None:
+        assert self.keep_chat
+        try:
+            await self.keep_chat(name, data)
+        except Exception:
+            log.exception("a meeting could not be put in the Claude app")
 
     async def stay(self) -> None:
         """Keeps the line up for as long as the laptop is on."""
@@ -189,8 +214,12 @@ class Laptop:
                     async for raw in ws:
                         m = json.loads(raw)
                         if m["type"] == "run":
-                            t = self._jobs[m["id"]] = asyncio.create_task(self._run(ws, m["id"], str(m["text"])))
+                            t = self._jobs[m["id"]] = asyncio.create_task(self._run(ws, m["id"], str(m["text"]), m.get("files") or []))
                             t.add_done_callback(lambda _, i=m["id"]: self._jobs.pop(i, None))
+                        elif m["type"] == "chat" and self.keep_chat:
+                            c = asyncio.create_task(self._chat(str(m["name"]), base64.b64decode(m["data"])))
+                            self._chats.add(c)
+                            c.add_done_callback(self._chats.discard)
                         elif m["type"] == "stop" and m["id"] in self._jobs:
                             self._jobs[m["id"]].cancel()
                         elif m["type"] == "answer" and (f := self._waiting.get(m["id"])) and not f.done():

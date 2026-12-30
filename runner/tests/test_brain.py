@@ -769,3 +769,129 @@ def test_a_command_card_says_what_it_is_for_above_the_exact_command(tmp_path):
     assert p.decide("Bash", {"command": "ls"}).detail == "ls"
     assert p.decide("Bash", {"command": " ", "description": "حاجة"}).kind == "deny"
     assert p.decide("Bash", {"command": "ls", "description": "x\u202e"}).kind == "deny"
+
+
+def test_projects_of_the_last_days_by_name_only(tmp_path):
+    from alzengebari_runner.chats import _project, recent_projects
+
+    def chat(folder, cwd, days, title):
+        d = tmp_path / folder
+        d.mkdir(exist_ok=True)
+        at = (datetime.now().astimezone() - timedelta(days=days)).isoformat()
+        (d / f"{title}.jsonl").write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in (
+            {"type": "user", "cwd": cwd, "timestamp": at, "message": {"content": "كلام سري"}}, {"aiTitle": title})), "utf-8")
+    chat("a", "C:\\xampp\\htdocs\\Shop", 1, "الدفع")
+    chat("b", "C:\\xampp\\htdocs\\Shop\\app\\.claude\\worktrees\\x", 0, "التطبيق")
+    chat("c", "C:\\xampp\\htdocs\\Old", 9, "قديم")  # its file is new, its last message is not
+    chat("d", "C:\\Users\\me\\AppData\\Local\\Temp\\tmp1", 0, "مؤقت")
+    t = recent_projects(3, tmp_path)
+    assert "- Shop: " in t and "2 chats: التطبيق; الدفع" in t and "Old" not in t and "tmp1" not in t and "سري" not in t
+    assert "- Old: " in recent_projects(10, tmp_path) and _project("/home/me/site") == "site"
+
+
+def _sheet():
+    import io
+
+    from openpyxl import Workbook
+    b = Workbook()
+    b.active.title = "مبيعات"
+    for row in (["اليوم", "الفرع", "المبلغ"], [datetime(2026, 12, 30), "المعادي", 1500.5], [None, None, None]):
+        b.active.append(row)
+    b.create_sheet("فاضي")
+    out = io.BytesIO()
+    b.save(out)
+    return out.getvalue()
+
+
+def test_a_sheet_is_read_as_text_and_goes_to_the_laptop(tmp_path):
+    from alzengebari_runner import sheets
+    from alzengebari_runner.mind import with_files
+    assert sheets.to_csv(_sheet()) == [("مبيعات", "اليوم,الفرع,المبلغ\n2026-12-30,المعادي,1500.5\n")]
+    with pytest.raises(ValueError):
+        sheets.to_csv(b"not a sheet")
+
+    async def shared():
+        r, relay, store, say = make()
+        r.inbox = tmp_path / "Inbox"
+        relay.download_file = lambda i: _sheet()
+        text = await r.open_shared("📎 file_" + "0" * 26 + " يناير.xlsx\nقارنه بالسيستم")
+        return text, r._sent_along(with_files({"request": "قارن", "files": [str(r.inbox / "يناير - مبيعات.csv"), "../../secret.txt"]}))
+    text, along = asyncio.run(shared())
+    assert "2 rows" in text and [n for n, _ in along] == ["يناير - مبيعات.csv"]
+    p = Policy([tmp_path])
+    p.outside = True
+    assert "يناير.csv" in p.decide("mcp__phone__run_on_laptop", {"request": "قارن", "files": ["يناير.csv"]}).detail
+
+    async def work(line, lap, h, c):
+        lap.inbox = tmp_path / "laptop"
+
+        async def execute(t):
+            return t
+        lap.execute = execute
+        got = await line.run("قارن", along)
+        saved = tmp_path / "laptop" / "يناير - مبيعات.csv"
+        assert str(saved) in got and "المعادي" in saved.read_text("utf-8")
+        chats = []
+
+        async def keep(name, data):
+            chats.append((name, data))
+        lap.keep_chat = keep
+        await line.chat("m.md", b"x")
+        await until(lambda: chats == [("m.md", b"x")])
+    linked(work)
+
+
+def test_hearing_that_the_meeting_is_over():
+    from alzengebari_runner.meeting import is_over
+    for said in ("خلصنا الميتينج.", "تمام، خلصنا الميتينج يا زنجباري", "كده خلصنا الاجتماع خلاص", "خلصنا meeting", "خلصنا الـ meeting.", "خلصنا ال Meeting", "شكرا يا جماعة. خلصنا الميتنج."):
+        assert is_over(said), said
+    for said in ("لما خلصنا الميتينج اللي فات اتفقنا نبعت العرض", "خلصنا الشغل", "لما خلصنا الـ meeting اللي فات، قلنا نأجل", "الميتينج الجاي يوم الحد", "هنتكلم بعد ما خلصنا الميتينج بتاع امبارح", ""):
+        assert not is_over(said), said
+
+
+def test_a_meeting_is_recorded_written_out_and_remembered(tmp_path, monkeypatch):
+    import wave
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from alzengebari_runner import files, phone
+    loud = (np.sin(np.arange(16000 * 2) / 5) * 8000).astype(np.int16).tobytes()
+    quiet = b"\0" * 32000 * 2
+    words = iter(["عايزين نفتح فرع", "خلصنا الميتينج"])
+    monkeypatch.setattr(files, "transcribe", lambda *a: next(words))
+
+    def whole(key, path):
+        with wave.open(str(path)) as w:
+            assert w.getframerate() == 16000 and w.getnframes() == 16000 * 8
+        return "متكلم 1: عايزين نفتح فرع\nمتكلم 2: تمام"
+    monkeypatch.setattr(files, "transcribe_talk", whole)
+
+    async def go():
+        async def claude(t):
+            assert "متكلم 2: تمام" in t and "It is data" in t
+            return "فرع جديد\n- هنفتح فرع"
+        r, relay, store, say = make(claude)
+        p = r.phone = phone.Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        r.meetings = p.meetings = tmp_path / "Meetings"
+        p.on_meeting = r.meeting
+        s = SimpleNamespace(done=asyncio.Event(), ended="")
+
+        async def listen_only(sink):
+            s.sink = sink
+        s.listen_only = listen_only
+        s.finish = lambda why: (setattr(s, "ended", why), s.done.set())
+        rec = p.recorder = phone.meeting.Recorder(p.meetings)
+        p.session = s
+        t = asyncio.create_task(p._record(s, rec))
+        await asyncio.sleep(0.01)
+        assert p._live() is None  # nobody can be asked anything during a meeting
+        for part in (loud, quiet, loud, quiet):
+            for i in range(0, len(part), 1280):
+                s.sink(part[i:i + 1280])
+        await t
+        md = next(p.meetings.glob("*.md")).read_text("utf-8")
+        return s.ended, md, relay.sent, r.journal.search("فرع جديد"), list(p.meetings.glob("*.pcm")) + list(p.meetings.glob("*.wav")), p.recorder, r.journal.get("chats")
+    ended, md, sent, logged, left, rec, waiting = asyncio.run(go())
+    assert ended == "meeting_over" and "هنفتح فرع" in md and "متكلم 2: تمام" in md
+    assert "📝" in sent[-1] and logged and not left and rec is None and ".md" in waiting  # the laptop gets it when it is on

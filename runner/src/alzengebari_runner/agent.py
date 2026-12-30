@@ -14,7 +14,7 @@ from claude_agent_sdk import (ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, 
                               PermissionResultDeny, ResultMessage, create_sdk_mcp_server, tool)
 
 from . import mind, reports
-from .chats import last_chat
+from .chats import last_chat, recent_projects
 from .journal import Journal
 from .policy import Policy, deny_rules
 
@@ -41,17 +41,20 @@ they can pass it on to WhatsApp themselves. You cannot send anything to other pe
 MEMORY = """
 - You have a lasting memory. Save facts worth keeping (people, projects, preferences, decisions) with remember, without \
 asking, and only when the user themself says them. When they ask about something from before, use search_log first.
+- Meetings they recorded are files in the Meetings folder, named by day and time, with the summary first and then every word. \
+When they ask about a meeting, find it there and answer from it.
 - For anything at a later time use remind. "كلمني الساعة ..." is remind with how=call.
 {laptop}
 What you know about the user:
 {facts}"""
 LAPTOP = """- The user's projects and files are on their laptop, not here. Use run_on_laptop for them, passing the whole request. \
-The laptop is {state}. It can also read the user's last Claude chat on a project and go on from it ("آخر شات"), and get today's figures from the live systems the user set up there (who worked, orders, transfers). Everything else you do yourself, at once.
+The laptop is {state}. It can also read the user's last Claude chat on a project and go on from it ("آخر شات"), say which projects they worked on in the last days, and get today's figures from the live systems the user set up there (who worked, orders, transfers). Everything else you do yourself, at once.
 - Results you remember are old. When they ask for the latest, an update or how things stand, always get a new reading with run_on_laptop, \
 even if you have one from minutes ago. Answer from what you remember only if they ask what an earlier result said, or the laptop is off (then say its time)."""
 CHATS = """
 - The user also works on these projects in Claude Code chats on this computer. When they mention "آخر شات", the last chat, or \
 continuing where a project stopped, call last_chat with the project's folder first, then do what they ask.
+- When they ask which projects they are working on, use recent_projects. Name the projects and say in a few words what each is about.
 - When they ask how things stand now on a live system, use live_report if it is there and one fits. Never reach a live system another way. Its answer starts with the time it was read, so never run a command for the time. \
 If a report covers a project's latest changes, use it for that and run no command: a command would keep them waiting for a tap."""
 CAN_CALL = "- When the user asks you to call or ring them, use call_me once. Otherwise answer in writing."
@@ -107,6 +110,10 @@ class Agent:
             p = self.policy._inside(args.get("folder"))
             text = await asyncio.to_thread(last_chat, p) if p else "Not an allowed folder."
             return {"content": [{"type": "text", "text": text}]}
+        @tool("recent_projects", "Which projects the user worked on in Claude chats in the last days, with times and chat titles.", {"days": int})
+        async def projects(args: dict[str, Any]) -> dict[str, Any]:
+            return {"content": [{"type": "text", "text": await asyncio.to_thread(recent_projects, int(args.get("days") or 3))}]}
+
         @tool("live_report", "A fixed report the user set up, read only: current figures from a live system, or what changed in a project. The reports:\n"
               + "\n".join(f"- {n}: {r.about}" for n, r in self.live.items()),
               {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "enum": list(self.live)}}})
@@ -118,7 +125,7 @@ class Agent:
                 return {"content": [{"type": "text", "text": f"The report did not work ({type(e).__name__}). Give no figures."}], "is_error": True}
             return {"content": [{"type": "text", "text": text}]}
         return create_sdk_mcp_server("phone", tools=[
-            send_file, *([] if self.journal else [chat]), *([report] if self.live else []), *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop) if self.journal else [])])
+            send_file, *([] if self.journal else [chat, projects]), *([report] if self.live else []), *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop) if self.journal else [])])
 
     async def _hook(self, data: Any, tool_use_id: str | None, ctx: Any) -> dict[str, Any]:
         d = self.policy.decide(data["tool_name"], data["tool_input"])

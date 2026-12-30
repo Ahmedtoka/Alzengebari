@@ -1057,3 +1057,29 @@ def test_call_slots():
     assert s.needs_priority() and s.try_acquire(True) and not s.try_acquire(True)
     assert CallSlots(1, reserved=5).reserved == 1 and not CallSlots(0, 0).needs_priority()
     assert CallSlots(1).try_acquire(False, quiet=False)  # the only slot there is stays everyone's
+
+
+def test_listen_only_disconnects_the_model_and_keeps_the_call():
+    from agentring.voice.session import CallInfo, CallSession, VoiceAgent
+
+    async def go():
+        class Quiet(_NullBackend):
+            closed = False
+
+            async def close(self):
+                self.closed = True
+
+            async def events(self):
+                return
+                yield
+
+            async def send_audio(self, pcm):
+                raise AssertionError("the model must not hear this")
+        s = CallSession(VoiceAgent(Quiet, "x"), CallInfo("c", "r"))
+        got = []
+        await s.listen_only(got.append, wait=0)
+        s.inputs["a"] = bytearray(b"\1\0" * 640)
+        await s.send_pending_input()
+        await s._model_loop()
+        return s.backend.closed, b"".join(got), s.done.is_set()
+    assert asyncio.run(go()) == (True, b"\1\0" * 640, False)

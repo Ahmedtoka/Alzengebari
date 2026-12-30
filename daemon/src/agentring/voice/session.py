@@ -34,6 +34,7 @@ log = logging.getLogger("agentring.voice")
 
 TERMINAL_STATES = {"missed", "declined", "ended", "canceled"}
 END_CALL = "end_call"
+LISTEN_ONLY_S = 4 * 3600.0  # the longest a call may go on after `listen_only`
 # Warn the user this long before a hosted relay cuts the call for the plan's minutes: enough
 # for one sentence and a goodbye, with the relay polled every few seconds.
 MINUTES_LOW_MS = 40_000
@@ -219,6 +220,7 @@ class CallSession:
         self.confirmations: dict[str, float] = {}  # tool request → when the user was asked to confirm it (quick.confirm_first)
         self.last_agent_audio_at = 0.0
         self.answered_at: float | None = None
+        self.sink: Callable[[bytes], None] | None = None  # gets the call's audio instead of the model (`listen_only`)
         self._hangup_at = 0.0
         self._minutes_warned = False
         self._empty: asyncio.TimerHandle | None = None
@@ -260,6 +262,17 @@ class CallSession:
         after `asked` (so, to what it said then); "" if nothing. A line per turn."""
         return "".join(text for at, agent_at, text in self._user_speech
                        if at >= asked + margin_s and agent_at > asked).strip()
+
+    async def listen_only(self, sink: Callable[[bytes], None], wait: float = 5.0) -> None:
+        """From now on `sink` gets the call's audio (PCM16 mono at the backend's input rate) and the model hears
+        nothing. The model gets `wait` seconds to begin a last sentence, says it, and is disconnected; the call
+        lasts until `finish` or a hang-up."""
+        self.sink = sink
+        start = time.time()
+        while (now := time.time()) < start + 15 and (
+                self.output or now - self.last_agent_audio_at < 1.5 or (self.last_agent_audio_at < start and now < start + wait)):
+            await asyncio.sleep(0.1)
+        await self.backend.close()
 
     def finish(self, reason: str) -> None:
         if not self.done.is_set():
@@ -333,6 +346,9 @@ class CallSession:
         """Sends the waiting input in 40 ms chunks: a backlog (e.g. at the start of a call)
         must not go out as one long chunk, which Phonic rejects (max 40 ms)."""
         pcm = self.take_mixed_input()
+        if self.sink:
+            self.sink(pcm)
+            return
         for i in range(0, len(pcm), self._chunk):
             await self.backend.send_audio(pcm[i : i + self._chunk])
 
@@ -365,7 +381,8 @@ class CallSession:
     async def _model_loop(self) -> None:
         async for ev in self.backend.events():
             self.handle_event(ev)
-        self.finish("model_closed")
+        if not self.sink:
+            self.finish("model_closed")
 
     def handle_event(self, ev: Any) -> None:
         if isinstance(ev, ToolCalls):
@@ -541,9 +558,15 @@ class CallSession:
                     await asyncio.wait_for(self.done.wait(), limit - warn)
                     return
                 except asyncio.TimeoutError:
-                    self.notify(self.prompts.time_up.format(seconds=int(warn)), respond=True)
+                    if not self.sink:
+                        self.notify(self.prompts.time_up.format(seconds=int(warn)), respond=True)
             await asyncio.wait_for(self.done.wait(), warn or limit)
         except asyncio.TimeoutError:
+            if self.sink:  # no model is connected any more, so its limit is not ours
+                try:
+                    await asyncio.wait_for(self.done.wait(), LISTEN_ONLY_S)
+                except asyncio.TimeoutError:
+                    pass
             self.finish("max_duration")
 
     async def stop(self, *, end_call: bool = True) -> None:
