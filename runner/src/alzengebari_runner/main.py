@@ -22,7 +22,7 @@ from agentring.relay_client import RelayClient, RelayError  # noqa: E402
 from agentring.store import Store  # noqa: E402
 from agentring.sync import FatalSyncError, catch_up, run_ws  # noqa: E402
 
-from . import files  # noqa: E402
+from . import files, reports  # noqa: E402
 from .agent import Agent  # noqa: E402
 from .approvals import CARD, Approvals  # noqa: E402
 from .journal import Journal  # noqa: E402
@@ -521,7 +521,7 @@ async def serve_laptop(cfg: dict[str, Any]) -> None:
             return answer
     line = Laptop(cfg["link_url"], Path(cfg["laptop_token_file"]).read_text().strip(), cfg["folders"], execute, lambda: policy.outside)
     policy = Policy([Path(f) for f in cfg["folders"]])
-    agent = Agent(policy, line, cfg.get("model"), send=line.send_file, note=line.note)
+    agent = Agent(policy, line, cfg.get("model"), send=line.send_file, note=line.note, live=reports.load(cfg))
     await line.stay()
 
 

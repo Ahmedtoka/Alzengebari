@@ -460,3 +460,20 @@ def test_a_call_hears_of_approvals_and_results_and_rings_back(tmp_path):
         assert "ring them" in await p._run_task("كلمني لما تخلص", True) and p.ring_back
         await until(lambda: len(rung) == 2)
     asyncio.run(go())
+
+
+def test_reports_are_fixed_commands(tmp_path):
+    import sys
+    from alzengebari_runner import reports
+    from alzengebari_runner.agent import Agent
+    live = reports.load({"reports": {"team": {"about": "من اشتغل", "run": [sys.executable, "-c", "print('ok')"]},
+                                     "bad": {"about": "x", "run": [sys.executable, "-c", "import sys; print('half'); sys.exit(3)"]}}})
+    p = Policy([tmp_path])
+    ask = lambda n: p.decide("mcp__phone__live_report", {"name": n}).kind
+    assert ask("team") == "deny"  # none are set up
+    Agent(p, None, live=live)
+    assert ask("team") == "allow" and ask("other") == ask(None) == "deny"
+    assert asyncio.run(reports.run(live["team"])).strip() == "ok"
+    with pytest.raises(RuntimeError):
+        asyncio.run(reports.run(live["bad"]))
+    assert not reports.load({})

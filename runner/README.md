@@ -64,3 +64,15 @@ Tests: `uv run pytest`
 ## Going on from the last chat
 
 On the laptop, `last_chat` reads the end of the newest Claude Code chat for an allowed folder: its summary and last messages, never tool output. It starts nothing in that chat and changes nothing in it. A chat active in the last ten minutes comes with a warning not to edit the project.
+
+## Live reports
+
+A laptop's `runner.toml` can name fixed commands that Claude may run without a tap:
+
+```toml
+[reports.team-today]
+about = "Who worked today, by team"
+run = ["C:/Program Files/Git/bin/bash.exe", "C:/path/report.sh", "team-today"]
+```
+
+Claude picks a name and nothing else, so write the command to be read only by itself. It has 60 seconds. If it fails, Claude is told to give no figures.

@@ -28,6 +28,7 @@ SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*
                   for e in ("txt", "md", "csv", "xls", "xlsx", "html", "json", "log", "yml", "yaml", "ini", "conf"))]
 CALL_ME = "mcp__phone__call_me"
 LAST_CHAT = "mcp__phone__last_chat"
+REPORT = "mcp__phone__live_report"
 _URL = re.compile(r"https?://[^\s\"'<>\\)\]}،؛]+")
 SEND_FILE = "mcp__phone__send_file"
 MAX_DETAIL = 3300  # an approval must show the whole action in one message
@@ -49,6 +50,7 @@ class Policy:
     def __init__(self, roots: list[Path], tools: list[str] = TOOLS):
         self.tools = tools
         self.known_urls: set[str] = set()
+        self.reports: set[str] = set()
         # This conversation has read words that are not the user's: work it starts elsewhere or later needs a tap.
         self.outside = False
         if not roots:
@@ -100,6 +102,8 @@ class Policy:
             return self._ask("يفتح صفحة على الإنترنت", str(args.get("url", "")))
         if tool == "Bash":
             return self._ask("يشغّل أمر على جهازك (الأمر يقدر يوصل لأي حاجة عليه)", str(args.get("command", "")))
+        if tool == REPORT:  # a fixed command the owner wrote down on this computer
+            return Decision("allow") if args.get("name") in self.reports else Decision("deny", detail="no such report")
         if tool == LAST_CHAT:
             return Decision("allow") if self._inside(args.get("folder")) else Decision("deny", detail="outside the allowed folders")
         if tool == SEND_FILE:  # to the user's own phone; same limits as reading it
