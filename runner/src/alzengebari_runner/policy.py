@@ -102,7 +102,9 @@ class Policy:
                 return Decision("allow")
             return self._ask("يفتح صفحة على الإنترنت", str(args.get("url", "")))
         if tool == "Bash":
-            return self._ask("يشغّل أمر على جهازك (الأمر يقدر يوصل لأي حاجة عليه)", str(args.get("command", "")))
+            command, why = str(args.get("command", "")), " ".join(str(args.get("description") or "").split())[:300]
+            # The purpose is Claude's own words, so the exact command is always shown under it.
+            return self._ask("يشغّل أمر على اللاب توب", f"{why}\n\nالأمر بالظبط:\n{command}" if why and command.strip() else command)
         if tool == REPORT:  # a fixed command the owner wrote down on this computer
             return Decision("allow") if args.get("name") in self.reports else Decision("deny", detail="no such report")
         if tool == LAST_CHAT:

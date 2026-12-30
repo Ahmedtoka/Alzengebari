@@ -760,3 +760,12 @@ def test_hanging_up_before_the_step_question_is_answered_rings_back(tmp_path):
         p.call = call
         return await asyncio.wait_for(p.ask_step("يشغّل أمر", "ls"), 6), rang
     assert asyncio.run(go()) == (True, [False])
+
+
+def test_a_command_card_says_what_it_is_for_above_the_exact_command(tmp_path):
+    p = Policy([tmp_path])
+    d = p.decide("Bash", {"command": "rm -rf old", "description": "يمسح النسخة القديمة"})
+    assert d.kind == "ask" and d.detail.startswith("يمسح النسخة القديمة") and d.detail.endswith("rm -rf old")
+    assert p.decide("Bash", {"command": "ls"}).detail == "ls"
+    assert p.decide("Bash", {"command": " ", "description": "حاجة"}).kind == "deny"
+    assert p.decide("Bash", {"command": "ls", "description": "x\u202e"}).kind == "deny"
