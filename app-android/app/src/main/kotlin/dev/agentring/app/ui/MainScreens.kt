@@ -250,6 +250,8 @@ private fun HomeScreen(pairing: Pairing, openMessages: () -> Unit) {
                 // The interface is in English; the conversation, and so what these send, is in Arabic.
                 AskRow(stringResource(R.string.home_dashboard), !sending && !revoked, "ask_dashboard") { ask("داش بورد") }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                AskRow(stringResource(R.string.ask_overnight), !sending && !revoked, "ask_overnight") { ask("عملت إيه بالليل؟") }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 AskRow(stringResource(R.string.ask_today), !sending && !revoked, "ask_today") { ask("إيه اللي اتعمل النهارده؟") }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 AskRow(stringResource(R.string.ask_dates), !sending && !revoked, "ask_dates") { ask("إيه مواعيدي الجاية؟") }
@@ -312,18 +314,20 @@ private fun CallAgentButton(pairing: Pairing, relayConnected: Boolean, agentOnli
     LaunchedEffect(relayConnected, agentOnline) { error = null }
     val idle = call == null || call is CallUi.Ended
 
-    fun place() {
+    fun place(meeting: Boolean = false) {
         placing = true
         error = null
         // Not the composition's scope: leaving the screen mid-request must not orphan a ringing call.
         Graph.appScope.launch(Dispatchers.Main.immediate) {
-            val failure = Graph.calls.callAgent()
+            val failure = Graph.calls.callAgent(if (meeting) "meeting" else null)
             placing = false
             if (failure == null) ctx.startActivity(CallActivity.outgoingIntent(ctx)) else error = failure
         }
     }
     // Go on either way: without the microphone the user can still hear the agent.
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { place() }
+    // A meeting without the microphone would record nothing.
+    val micForMeeting = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) place(meeting = true) }
 
     val enabled = relayConnected && agentOnline && idle && !placing && !revoked
     val hint = when {
@@ -362,6 +366,15 @@ private fun CallAgentButton(pairing: Pairing, relayConnected: Boolean, agentOnli
                 )
             }
         }
+    }
+    OutlinedButton(
+        onClick = { if (CallPermissions.hasMic(ctx)) place(meeting = true) else micForMeeting.launch(Manifest.permission.RECORD_AUDIO) },
+        enabled = enabled,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth().testTag("start_meeting"),
+    ) {
+        Icon(painterResource(R.drawable.ic_mic), null, Modifier.size(20.dp))
+        Text(stringResource(R.string.start_meeting), Modifier.padding(start = 10.dp, top = 6.dp, bottom = 6.dp))
     }
     if (error == R.string.call_agent_quota) PlanDashboardButton(pairing)
 }

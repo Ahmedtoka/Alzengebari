@@ -64,5 +64,23 @@ details summary{cursor:pointer}
 .door main{max-width:26rem;margin:0 auto;padding:16vh 1.5rem 2rem;text-align:center;display:grid;gap:1rem;justify-items:center}
 .door h1{font-size:2.4rem;letter-spacing:-.03em;line-height:1.2}
 .say{font-size:1.3rem;font-weight:600;background:#0A4F4A;color:#fff;border-radius:16px 4px 16px 16px;padding:.5rem 1.4rem}
+.figure{padding:1.25rem 0;border-bottom:1px solid var(--line)}
+.figure h3{margin:0}
+.figure .lead{margin:.4rem 0 0;font-size:.9rem}
+.figure>small,.meeting small{color:var(--quiet);display:block;font-size:.825rem}
+.wide{overflow-x:auto;margin-top:.75rem}
+table{border-collapse:collapse;font-size:.9rem;min-width:min(100%,24rem)}
+th,td{text-align:start;padding:.35rem 1.25rem .35rem 0;white-space:nowrap;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--quiet)}
+.n{font-variant-numeric:tabular-nums;text-align:end}
+.bars{display:flex;gap:4px;height:11rem;margin-top:1rem;align-items:stretch}
+.bars span{flex:1;display:flex;flex-direction:column;justify-content:flex-end;text-align:center;min-width:0}
+.bars i{display:block;background:var(--sea);border-radius:4px 4px 0 0}
+.bars i:hover{background:var(--brass)}
+.bars small{color:var(--quiet);font-size:.7rem}
+.meeting{padding:1rem 0;border-bottom:1px solid var(--line)}
+.meeting summary b{font-weight:600}
+.meeting .body{margin-top:.75rem}
+.more{margin-top:1.5rem}
 @media (max-width:40rem){.top{padding-top:1rem}#state{margin-inline-start:0;flex-basis:100%}.thread li{grid-template-columns:1fr;gap:.1rem}time{padding:0}nav{padding-inline:.5rem}nav a{flex:1;text-align:center;padding-inline:.15rem;font-size:.86rem}.chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-1.25rem;padding-inline:1.25rem}.chips button{white-space:nowrap;padding-block:.4rem}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}

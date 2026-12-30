@@ -88,7 +88,16 @@ def _project(cwd: str) -> str:
     return parts[-1] if parts else ""
 
 
-def _chats(since: float = 0, home: Path | None = None) -> list[dict[str, Any]]:
+OURS = {"Chats", "Meetings", "Days", "Copies"}
+
+
+def _ours(cwd: str) -> str:
+    """Chats the assistant itself opened for the user."""
+    p = Path(cwd)
+    return "الزنجباري" if OURS & {p.name, p.parent.name} and "Alzengebari-Workspace" in p.parts else ""
+
+
+def _chats(since: float = 0, home: Path | None = None, ours: bool = False) -> list[dict[str, Any]]:
     """Every chat on this computer, latest first: its file, project, folder, title and time of the last message."""
     out = []
     for f in (home or HOME).glob("*/*.jsonl"):
@@ -119,7 +128,7 @@ def _chats(since: float = 0, home: Path | None = None) -> list[dict[str, Any]]:
             when = datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
         except ValueError:
             continue
-        if when >= since and (name := _project(cwd)):
+        if when >= since and (name := _project(cwd) or (_ours(cwd) if ours else "")):
             out.append({"file": f, "project": name, "cwd": cwd, "when": when, "title": clean(" ".join((title or first).split()), 100)})
     return sorted(out, key=lambda c: c["when"], reverse=True)
 
@@ -166,7 +175,7 @@ def _words(text: str) -> list[str]:
 
 def find_chats(words: str, home: Path | None = None) -> str:
     """Chats whose project, folder or title has the words; if there are none, chats where they were said."""
-    want, every = _words(words), _chats(home=home)
+    want, every = _words(words), _chats(home=home, ours=True)
     for c in every:
         name = f"{c['project']} {c['cwd']} {c['title']}".lower()
         c["left"] = [w for w in want if w not in name]
@@ -224,7 +233,7 @@ def _said(f: Path, want: list[str], most: int) -> list[str]:
 
 def read_chat(chat: str, about: str = "", home: Path | None = None) -> str:
     """What one chat holds: its earlier summary and last messages, and what was said in it about something."""
-    f = next((c["file"] for c in _chats(home=home) if c["file"].stem == chat), None)
+    f = next((c["file"] for c in _chats(home=home, ours=True) if c["file"].stem == chat), None)
     if not f:
         return "There is no chat with that id. Get ids from find_chats."
     text = _read(f)
@@ -290,7 +299,7 @@ def meeting_chat(folder: Path, name: str, data: bytes) -> None:
 
 
 def _find(chat: str) -> dict[str, Any]:
-    c = next((c for c in _chats() if c["file"].stem == chat), None)
+    c = next((c for c in _chats(ours=True) if c["file"].stem == chat), None)
     if not c:
         raise ValueError("There is no chat with that id. Get ids from find_chats.")
     return c

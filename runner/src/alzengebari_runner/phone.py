@@ -74,6 +74,11 @@ class NotReady(Exception):
     pass
 
 
+MEETING = "meeting"  # why the app called, when the Meeting button was tapped
+MEET_NOW = "\n- المكالمة دي جاية من زرار الميتينج، والتسجيل بدأ خلاص. قول «بسجّل» بس، من غير سلام، واسكت."
+WRITE_AGAIN_S = (5, 45, 0)  # the whole recording is tried three times
+
+
 class Phone:
     def __init__(self, client: RelayClient, post: Callable[[str], Awaitable[str]], execute: Callable[[str], Awaitable[str]],
                  *, key_file: Path, state_file: Path, voice: str | None = None,
@@ -106,7 +111,7 @@ class Phone:
     def ready(self) -> bool:
         return self.key() is not None
 
-    def _voice_agent(self) -> Any:
+    def _voice_agent(self, more: str = "") -> Any:
         from agentring.voice.elevenlabs import ElevenLabs
         from agentring.voice.session import VoiceAgent
         from agentring.voice.tools import Tool
@@ -122,7 +127,7 @@ class Phone:
         meet = Tool("start_meeting", "The user is starting a meeting now: from here the call only records, silently, until they say the meeting is over.",
                     self._start_meeting, {"type": "object", "properties": {}})
         extra = [meet] if self.meetings else []
-        return VoiceAgent(lambda: ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice), PROMPT + self.about(), [task, back, *extra])
+        return VoiceAgent(lambda: ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice), PROMPT + self.about() + more, [task, back, *extra])
 
     async def _run_task(self, request: str, call_when_done: bool = False) -> str:
         from agentring.voice.tools import current_session
@@ -161,6 +166,12 @@ class Phone:
         self._keep(self._record(s, rec))
         return "It records as soon as you stop talking. Say only that you are recording, in two or three words, then nothing more."
 
+    async def _meet(self, s: Any) -> None:
+        """They tapped Meeting in the app: it records from the start."""
+        if not self.recorder and self.meetings:
+            self.session, self.recorder = s, meeting.Recorder(self.meetings)
+            self._keep(self._record(s, self.recorder))
+
     def _keep(self, work: Any) -> None:
         t = asyncio.create_task(work)
         self._calls.add(t)
@@ -168,6 +179,7 @@ class Phone:
 
     async def _record(self, s: Any, rec: meeting.Recorder) -> None:
         """Runs beside the call. The words of each piece are only used to hear the end, or if the whole recording cannot be written out."""
+        over = False
         try:
             await s.listen_only(rec.feed)
             log.info("recording a meeting")
@@ -184,11 +196,14 @@ class Phone:
                 rec.heard.append(said)
                 if meeting.is_over(said):
                     log.info("the meeting is over")
+                    over = True
                     s.finish("meeting_over")
             await s.done.wait()
         finally:
             rec.close()
             self.recorder = None
+        if not over and str(getattr(s, "end_reason", "")).startswith("disconnected"):
+            await self.post("الخط قطع والميتينج شغال. اللي اتسجل محفوظ. لو لسه مكملين اتصل بيا وقول «ابدأ الميتينج»، والباقي هييجي كميتينج تاني.")
         await self.write_out(rec.path, rec.seconds, rec.heard)
 
     async def write_out(self, raw: Path, seconds: float, heard: list[str]) -> None:
@@ -200,12 +215,14 @@ class Phone:
             return
         await self.post(f"الميتينج خلص ({max(1, round(seconds / 60))} دقيقة). بكتب الكلام وألخصه.")
         sound = await asyncio.to_thread(meeting.to_wav, raw)
-        try:
-            text = await asyncio.to_thread(files.transcribe_talk, self.key() or "", sound)
-            whole = True
-        except Exception as e:
-            log.warning("the meeting could not be written out whole: %s", e)
-            text, whole = "\n".join(heard), False
+        text, whole = "\n".join(heard), False
+        for wait in WRITE_AGAIN_S:
+            try:
+                text, whole = await asyncio.to_thread(files.transcribe_talk, self.key() or "", sound), True
+                break
+            except Exception as e:
+                log.warning("the meeting could not be written out whole: %s", e)
+                await asyncio.sleep(wait)
         sound.unlink(missing_ok=True)
         if not text.strip():
             await self.post("ما قدرتش أكتب كلام الميتينج. التسجيل محفوظ عندي وهجرب تاني لما أشتغل من جديد." if not whole else "الميتينج ما اتسمعش فيه كلام واضح.")
@@ -382,10 +399,16 @@ class Phone:
             return
         self.busy = True
         try:
-            agent = self._voice_agent()
+            meet = event.get("reason") == MEETING and self.meetings is not None
+            agent = self._voice_agent(MEET_NOW if meet else "")
             got = await asyncio.to_thread(accept_incoming, self.client, event)
             if got:
-                await self._report(await agent.run(*got, relay=self.client))
+                beside = asyncio.create_task(self._beside(agent, self._meet)) if meet else None
+                try:
+                    await self._report(await agent.run(*got, relay=self.client))
+                finally:
+                    if beside:
+                        beside.cancel()
         finally:
             self.busy = False
 

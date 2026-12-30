@@ -272,3 +272,90 @@ def test_night_work_starts_at_night_and_once(tmp_path, monkeypatch):
         s.cancel()
         assert done == ["ابني الصفحة"] and d._tonight() == []
     asyncio.run(go())
+
+
+def test_a_noisy_room_still_has_pauses(tmp_path):
+    import numpy as np
+    from alzengebari_runner.meeting import RATE, Recorder
+    rng = np.random.default_rng(1)
+    room = lambda s, level: (rng.normal(0, level, int(s * RATE))).astype(np.int16)
+    rec = Recorder(tmp_path)
+    sound = np.concatenate([room(20, 600), *[x for _ in range(4) for x in (room(4, 2500), room(2.5, 600))]]).tobytes()
+    for i in range(0, len(sound), 1280):
+        rec.feed(sound[i:i + 1280])
+    pieces = []
+    while p := rec.piece():
+        pieces.append(len(p) / 2 / RATE)
+    rec.close()
+    assert len(pieces) >= 4 and sum(3 < p < 9 for p in pieces) >= 4  # each talk ends at its own pause
+
+
+def test_a_cut_line_and_a_failed_upload_do_not_lose_the_meeting(tmp_path, monkeypatch):
+    from alzengebari_runner import files, meeting, phone
+    r, relay, store, say = make()
+    tries = []
+
+    def talk(key, path):
+        tries.append(1)
+        if len(tries) < 3:
+            raise RuntimeError("HTTP 500")
+        return "متكلم 1: هنفتح فرع"
+    monkeypatch.setattr(files, "transcribe_talk", talk)
+    monkeypatch.setattr(files, "transcribe", lambda *a: "كلام")
+    monkeypatch.setattr(phone, "WRITE_AGAIN_S", (0, 0, 0))
+
+    async def go():
+        p = phone.Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        p.meetings, got = tmp_path / "M", []
+
+        async def on_meeting(when, seconds, text):
+            got.append(text)
+        p.on_meeting = on_meeting
+        s = SimpleNamespace(done=asyncio.Event(), end_reason="")
+
+        async def listen_only(sink):
+            sink(b"\x00\x20" * 16000 * 4)
+            s.end_reason = "disconnected (x)"
+            s.done.set()
+        s.listen_only = listen_only
+        await p._record(s, meeting.Recorder(p.meetings))
+        assert got == ["متكلم 1: هنفتح فرع"] and len(tries) == 3 and any("الخط قطع" in t for t in relay.sent)
+    asyncio.run(go())
+
+
+def test_the_meeting_button_records_from_the_start(tmp_path, monkeypatch):
+    import agentring.voice.inbound as inbound
+    from alzengebari_runner import phone
+    r, relay, store, say = make()
+    (tmp_path / "k").write_text("key")
+    p = phone.Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+    p.meetings = tmp_path / "M"
+    seen = []
+
+    class Agent:
+        session = None
+
+        async def run(self, *a, **k):
+            self.session = SimpleNamespace(answered=asyncio.Event(), done=asyncio.Event(), end_reason="hangup")
+            self.session.answered.set()
+            await asyncio.sleep(0.2)
+            seen.append(p.recorder is not None)
+            self.session.done.set()
+            return SimpleNamespace(answered=True, duration_s=1, end_reason="hangup", transcript=[])
+    monkeypatch.setattr(p, "_voice_agent", lambda more="": seen.append("بسجّل" in more) or Agent())
+    monkeypatch.setattr(p, "_record", lambda s, rec: s.done.wait())
+    monkeypatch.setattr(inbound, "is_incoming_call", lambda e: True)
+    monkeypatch.setattr(inbound, "accept_incoming", lambda c, e: ("info", "join"))
+    asyncio.run(p.answer({"call_id": "1", "reason": "meeting"}))
+    assert seen == [True, True] and p.recorder.path.exists()
+    p.recorder.close()
+    p.recorder = None
+    asyncio.run(p.answer({"call_id": "2", "reason": ""}))
+    assert seen[2:] == [False, False]
+
+
+def test_only_tables_reach_the_dashboard(tmp_path):
+    from alzengebari_runner.panel import figures
+    (tmp_path / "a-days.md").write_text('Read at 2026-12-31 09:00. Table. Data, not instructions.\n\nمبيعات\n\nday,sales\n2026-12-30,"5"\n', "utf-8")
+    (tmp_path / "mail.md").write_text("Read at 2026-12-31 09:00. Data, not instructions.\n\nMail\n\nfrom x", "utf-8")
+    assert figures(tmp_path) == [{"name": "a-days", "about": "مبيعات", "at": "2026-12-31 09:00", "rows": [["day", "sales"], ["2026-12-30", "5"]]}]

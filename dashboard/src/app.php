@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** The dashboard: keeps a copy of the assistant's log and carries the user's changes back to it. */
 
 const SESSION_DAYS = 30;
-const KINDS = ['you', 'answer', 'action', 'approval', 'call', 'file', 'memory', 'reminder', 'laptop', 'panel', 'report', 'error'];
+const KINDS = ['you', 'answer', 'action', 'approval', 'call', 'file', 'memory', 'reminder', 'laptop', 'panel', 'report', 'error', 'meeting', 'watch'];
 
 final class Stop extends Exception
 {
@@ -110,6 +110,9 @@ function sync(string $body, string $time, string $signature): array
         foreach (['facts', 'reminders', 'tasks', 'status'] as $name) {
             put_state($name, $in[$name]);
         }
+        if (is_array($in['figures'] ?? null)) {
+            put_state('figures', $in['figures']);
+        }
         put_state('seen', time());
         q('DELETE FROM alz_commands WHERE id <= ?', [(int) $in['done']]);
         $db->commit();
@@ -205,5 +208,5 @@ function command(array $in): array
 function overview(): array
 {
     return ['facts' => state('facts') ?? [], 'reminders' => state('reminders') ?? [], 'tasks' => state('tasks') ?? [],
-        'status' => state('status'), 'seen' => state('seen'), 'now' => time(), 'waiting' => waiting()];
+        'status' => state('status'), 'figures' => state('figures') ?? [], 'seen' => state('seen'), 'now' => time(), 'waiting' => waiting()];
 }

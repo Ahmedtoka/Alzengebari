@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import csv
+import io
 import json
 import logging
 import secrets
@@ -36,7 +38,22 @@ def load_key(path: Path) -> Ed25519PrivateKey:
     return Ed25519PrivateKey.from_private_bytes(path.read_bytes())
 
 
+def figures(folder: Path) -> list[dict[str, Any]]:
+    """The last figures read from the live systems, as tables."""
+    out = []
+    for p in sorted(folder.glob("*.md")):
+        head, about, table = (p.read_text("utf-8", "replace").split("\n\n", 2) + ["", ""])[:3]
+        if " Table." not in head or not table.strip():
+            continue
+        rows = [r for r in csv.reader(io.StringIO(table.strip())) if r]
+        out.append({"name": p.stem, "about": about[:400], "at": head.removeprefix("Read at ")[:16], "rows": [[c[:200] for c in r[:12]] for r in rows[:41]]})
+    return out[:20]
+
+
 class Panel:
+    folder: Path | None = None  # where the last figures are
+    _figures = ""
+
     def __init__(self, url: str, key: Ed25519PrivateKey, journal: Journal, status: Callable[[], dict[str, Any]],
                  command: Callable[[dict[str, Any]], None], transport: httpx.AsyncBaseTransport | None = None):
         self.url, self.key, self.journal, self.status, self.command = url.rstrip("/"), key, journal, status, command
@@ -55,13 +72,17 @@ class Panel:
         """One exchange. True if there is more to send."""
         j = self.journal
         rows = j.after(int(j.get("panel_sent", "0")))
+        fresh = figures(self.folder) if self.folder else []
+        new = bool(fresh) and json.dumps(fresh) != self._figures
         body = json.dumps({"log": rows, "facts": j.facts(), "reminders": j.reminders(), "tasks": j.tasks(),
-                           "status": self.status(), "done": int(j.get("panel_command", "0"))}, ensure_ascii=False).encode()
+                           "status": self.status(), "done": int(j.get("panel_command", "0")), **({"figures": fresh} if new else {})}, ensure_ascii=False).encode()
         ts = str(int(time.time()))
         sig = base64.b64encode(self.key.sign(f"sync.{ts}.".encode() + body)).decode()
         r = await http.post(f"{self.url}/api/sync", content=body, headers={"content-type": "application/json", "x-time": ts, "x-signature": sig})
         r.raise_for_status()
         got = r.json()
+        if new:
+            self._figures = json.dumps(fresh)
         if rows:
             j.set("panel_sent", str(rows[-1]["id"]))
         for c in got.get("commands", []):

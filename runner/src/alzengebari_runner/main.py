@@ -658,6 +658,8 @@ async def serve(cfg: dict[str, Any]) -> None:
         r.meetings = r.phone.meetings = Path(cfg["folders"][0]) / "Meetings"
         r.phone.on_meeting = r.meeting
         r.know_dir = Path(cfg["folders"][0]) / "Know"
+        if r.panel:
+            r.panel.folder = r.know_dir / "latest"
         if server:
             r.watch = w = watch.Watch(r.post, journal.add)
 

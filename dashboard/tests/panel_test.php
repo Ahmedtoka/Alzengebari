@@ -27,6 +27,10 @@ ok(count(read_log([])) === 3 && read_log([])[1]['detail'] === "a'b_c", 'rows are
 ok(count(read_log(['q' => 'زيت 100%'])) === 1 && !read_log(['q' => '1_0']) && count(read_log(['q' => "'b_"])) === 1, 'search');
 ok(count(read_log(['kinds' => "call,error,x' OR 1=1"])) === 2 && count(read_log(['after' => '2'])) === 1 && count(read_log(['before' => '2', 'from' => '1000'])) === 1, 'filters');
 
+$send(['figures' => [['name' => 'a', 'about' => 'x', 'at' => '', 'rows' => [['d'], ['1']]]]]);
+$send();
+ok(overview()['figures'][0]['rows'][1][0] === '1', 'figures stay until newer ones come');
+
 command(['type' => 'ask', 'text' => 'سلام', 'extra' => 1]);
 command(['type' => 'forget', 'target' => '7']);
 $c = $send()['commands'];

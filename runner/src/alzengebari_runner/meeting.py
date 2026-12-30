@@ -14,6 +14,7 @@ import numpy as np
 RATE = 16_000
 PAUSE_S, MIN_S, LONGEST_S = 1.0, 1.5, 25.0  # a piece to check for the closing words ends at a pause
 LOUD = 250  # speech, not room noise (RMS of 16-bit samples)
+FLOOR_S, ABOVE = 30.0, 1.8  # how slowly the room's noise level is learned, and how far above it speech is
 
 # «خلصنا الميتينج» at the end of a short sentence, so talking about another meeting does not stop this one.
 _OVER = re.compile(r"(?:^|\s)(?:خلصنا|خلص|خلصت|انتهينا|انتهى|أنهينا|نهينا|قفلنا|اقفل|إقفل|اقفلي|انهي|أنهي|وقف)\s+(?:الـ*\s*|the\s+|el[\s-]+)?"
@@ -62,6 +63,7 @@ class Recorder:
         self.heard: list[str] = []  # the text of the pieces, in order
         self._piece = bytearray()
         self._quiet = 0.0
+        self._floor = float(LOUD)
         self._spoke = False
         self._ready: list[bytes] = []
 
@@ -74,7 +76,10 @@ class Recorder:
         self.seconds += length
         self._piece += pcm
         a = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
-        if float(np.sqrt(np.mean(a * a))) > LOUD:
+        level = float(np.sqrt(np.mean(a * a)))
+        # A fan or a café is steady: speech is what stands above the quietest moments of the last while.
+        self._floor = level if level < self._floor else self._floor + (level - self._floor) * min(1.0, length / FLOOR_S)
+        if level > max(LOUD, self._floor * ABOVE):
             self._spoke, self._quiet = True, 0.0
         else:
             self._quiet += length

@@ -189,6 +189,8 @@
     <string name="home_failed">Not sent. Check your connection and tap again.</string>
     <string name="home_last">Last reply</string>
     <string name="home_dashboard">Get a dashboard link</string>
+    <string name="start_meeting">Record a meeting</string>
+    <string name="ask_overnight">What did you do overnight?</string>
     <string name="ask_today">What got done today?</string>
     <string name="ask_dates">What is coming up?</string>
     <string name="open_the_dashboard">Open the dashboard</string>

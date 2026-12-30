@@ -37,7 +37,7 @@ const dayName = ts => fmt(ts, {weekday: 'long', day: 'numeric', month: 'long'});
 
 const STEPS = {Read: 'Read a file', Write: 'Wrote a file', Edit: 'Edited a file', Bash: 'Ran a command', WebSearch: 'Searched the web', WebFetch: 'Opened a page',
   remember: 'Saved a fact', forget: 'Forgot a fact', search_log: 'Looked in the log', remind: 'Set a reminder', list_reminders: 'Checked the reminders',
-  cancel_reminder: 'Cancelled a reminder', run_on_laptop: 'Sent work to the laptop', call_me: 'Called you', send_file: 'Sent you a file', Glob: 'Looked for files', Grep: 'Searched in files', ToolSearch: 'Got a tool ready', last_chat: 'Read the last chat', live_report: 'Read a live report'};
+  cancel_reminder: 'Cancelled a reminder', run_on_laptop: 'Sent work to the laptop', call_me: 'Called you', send_file: 'Sent you a file', Glob: 'Looked for files', Grep: 'Searched in files', ToolSearch: 'Got a tool ready', last_chat: 'Read the last chat', live_report: 'Read a live report', query_system: 'Asked a live system', find_mail: 'Looked in your mail', read_mail: 'Read a message', mail_attachment: 'Saved an attachment', find_sheets: 'Looked for spreadsheets', read_sheet: 'Read a spreadsheet', make_sheet: 'Made a spreadsheet', open_chat: 'Opened a chat in Claude', write_chat: 'Wrote in a Claude chat', work_in_copy: 'Worked on a copy of a project', find_chats: 'Looked in your chats', read_chat: 'Read a chat', recent_projects: 'Checked recent projects'};
 const RESULT = {ask: ' (asked first)', deny: ' (not allowed)'};
 // The assistant writes its log in Arabic, the language of the conversation; its titles are shown in English.
 const TITLES = [[/^مكالمة (\d+) ثانية$/, 'Call, $1 seconds'], [/^مكالمة ما اتردش عليها$/, 'Missed call'], [/^وافقت: /, 'Approved: '], [/^وقته خلص: /, 'Timed out: '], [/^اترفض: /, 'Declined: '], [/^اترفض أو وقته خلص: /, 'Refused or expired: '],
@@ -67,9 +67,24 @@ function thread(list) {
   }
   return out;
 }
-const FILTERS = [['', 'All'], ['you,answer', 'Chat'], ['call', 'Calls'], ['file', 'Files'], ['action,laptop', 'Work'], ['approval', 'Approvals'], ['error', 'Problems']];
+/** A table from a live system. One with a day in its first column is drawn as bars too. */
+const num = s => s !== '' && s !== null && !isNaN(s) ? Number(s) : null;
+const show = s => num(s) === null || /^\d{4}-/.test(s) ? s : num(s).toLocaleString('en-US', {maximumFractionDigits: 2});
+function figure(f) {
+  const [head, ...body] = f.rows, days = body.length > 4 && body.every(r => /^\d{4}-\d\d-\d\d/.test(r[0]) && num(r[1]) !== null);
+  const top = days ? Math.max(1, ...body.map(r => num(r[1]))) : 0;
+  const bars = days ? el('div', {className: 'bars', role: 'img', 'aria-label': `${head[1]} by day, highest ${show(String(top))}`}, ...body.map(r => {
+    const b = el('i', {title: `${r[0]}: ${show(r[1])}`}); b.style.height = Math.max(1, num(r[1]) / top * 100) + '%';
+    return el('span', {}, b, el('small', {}, r[0].slice(8, 10)));
+  })) : null;
+  const table = el('div', {className: 'wide'}, el('table', {}, el('thead', {}, el('tr', {}, ...head.map(h => el('th', {}, h.replaceAll('_', ' ').trim())))),
+    el('tbody', {}, ...body.map(r => el('tr', {}, ...r.map(c => el('td', {dir: 'auto', className: num(c) === null ? '' : 'n'}, show(c))))))));
+  return el('section', {className: 'figure'}, el('h3', {}, f.name.charAt(0).toUpperCase() + f.name.slice(1).replaceAll('-', ' ')), el('small', {}, `Read ${f.at}`), el('p', {className: 'lead', dir: 'auto'}, f.about), bars, days ? el('details', {}, el('summary', {}, 'Show the numbers'), table) : table);
+}
+const FILTERS = [['', 'All'], ['you,answer', 'Chat'], ['call', 'Calls'], ['file', 'Files'], ['action,laptop', 'Work'], ['approval', 'Approvals'], ['error,watch', 'Problems']];
+const KIND = {reports: 'report', meetings: 'meeting'};
 async function load(more) {
-  const p = new URLSearchParams({kinds: view === 'reports' ? 'report' : filter, q: view === 'reports' ? '' : words});
+  const p = new URLSearchParams({kinds: KIND[view] || filter, q: KIND[view] ? '' : words});
   if (more && rows.length) p.set('before', rows.at(-1).id);
   const got = await api('log?' + p);
   rows = more ? rows.concat(got) : got; ended = got.length < 100;
@@ -99,6 +114,14 @@ const views = {
       info.reminders.length ? el('ul', {className: 'list'}, ...info.reminders.map(r => el('li', {}, el('div', {dir: 'auto'}, r.text, el('small', {}, `${dayName(r.due * 1000)}, ${clock(r.due * 1000)}, ${HOW[r.how]}, ${REP[r.repeat]}`)),
         el('button', {className: 'text', onclick: e => { e.target.disabled = true; send({type: 'cancel_reminder', target: r.id}, 'Cancelled'); }}, 'Cancel')))) : el('p', {className: 'empty'}, 'No reminders. Set one above, or ask in the chat: “Remind me tomorrow at 10”.')];
   },
+  figures() {
+    const f = info.figures || [];
+    return [el('h2', {}, 'Figures'), el('p', {className: 'lead'}, 'Read from your live systems every hour from 8 to midnight while the laptop is on. Each shows when it was read.'),
+      ...(f.length ? [...f].sort((a, b) => /-by-day$/.test(b.name) - /-by-day$/.test(a.name)).map(figure) : [el('p', {className: 'empty'}, 'No figures yet. They show here after the laptop reads them.')]),
+      el('p', {className: 'row more'}, el('a', {href: '#reports'}, 'Daily reports'))];
+  },
+  meetings: () => [el('h2', {}, 'Meetings'), el('p', {className: 'lead'}, 'Tap Meeting in the app, or say “ابدأ الميتينج” in a call. Say “خلصنا الميتينج” to end it. The summary comes here and as a message.'),
+    ...(rows.length ? rows.map(r => el('details', {className: 'meeting', open: r === rows[0]}, el('summary', {dir: 'auto'}, el('b', {}, r.title.replace(/^ميتينج [\d :-]+/, '') || 'Meeting'), el('small', {dir: 'ltr'}, `${dayName(r.ts)}, ${clock(r.ts)}`)), el('div', {className: 'body', dir: 'auto'}, r.detail))) : [el('p', {className: 'empty'}, 'No meetings recorded yet.')]), older()],
   reports: () => [el('h2', {}, 'Daily reports'), el('p', {className: 'lead'}, 'Every day it writes up what got done and what is left.'), ...(rows.length ? thread(rows) : [el('p', {className: 'empty'}, 'The first report shows up here after the daily report time.')]), older()],
   control() {
     const s = info.status || {}, row = (h, p, c) => el('div', {className: 'setting'}, el('div', {}, el('b', {}, h), el('p', {}, p)), c);
@@ -109,6 +132,8 @@ const views = {
       row('Pause', 'Takes no new requests until you resume.', el('button', {'aria-pressed': String(!!s.paused), onclick: () => send({type: 'setting', key: 'paused', value: s.paused ? '' : '1'}, s.paused ? 'Resumed' : 'Paused')}, s.paused ? 'Resume' : 'Pause')),
       row('Thinking', 'Fast suits everyday questions. Deep is slower and better at hard work.', pick('model', s.model || '', [['', 'Standard'], ['fast', 'Fast'], ['smart', 'Deep']], 'Thinking')),
       row('Daily report time', 'Sent to you as a message and kept under Reports.', pick('report_hour', s.report_hour || '22', [['off', 'No report'], ...Array.from({length: 24}, (_, h) => [String(h), clock(new Date(2026, 0, 1, h).getTime())])], 'Report time')),
+      row('Morning message', 'Yesterday\u2019s figures, new mail and what waits for you.', pick('brief_at', s.brief_at || '09:30', [['off', 'No message'], ...[5, 6, 7, 8, 9, 10, 11, 12].flatMap(h => ['00', '30'].map(m => [`${String(h).padStart(2, '0')}:${m}`, `${h}:${m} ${h < 12 ? 'am' : 'pm'}`]))], 'Morning message time')),
+      s.health ? el('h3', {}, 'Health') : null, s.health ? el('p', {className: 'body', dir: 'auto'}, [['اللاب توب', 'Laptop'], ['مساحة السيرفر', 'Server disk space'], ['الداش بورد', 'Dashboard'], ['الصوت', 'Voice']].reduce((t, [a, b]) => t.replace(`${a}\n`, `${b}\n`).replace(new RegExp(`${a}$`), b).replace(`${a}:`, `${b}:`), s.health)) : null,
       el('h3', {}, 'Laptop'), el('p', {className: 'lead'}, s.role === 'pc' ? 'Alzengebari is running on the laptop itself, so it cannot answer while the laptop is off.' : s.laptop ? 'Connected and ready to work on your projects.' : 'Off. Work that needs it will wait.'),
       s.folders && s.folders.length ? el('ul', {className: 'list'}, ...s.folders.map(f => el('li', {}, el('div', {dir: 'ltr'}, f)))) : null,
       info.tasks.length ? el('ul', {className: 'list'}, ...info.tasks.map(t => el('li', {}, el('div', {dir: 'auto'}, t.text, el('small', {}, 'Waiting for the laptop')), el('button', {className: 'text', onclick: () => send({type: 'cancel_task', target: t.id}, 'Cancelled')}, 'Cancel')))) : null,
@@ -118,7 +143,7 @@ const views = {
 };
 function draw() {
   main.replaceChildren(...views[view]().filter(Boolean));
-  document.querySelectorAll('nav a').forEach(a => a.hash === '#' + view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  document.querySelectorAll('nav a').forEach(a => a.hash === '#' + (view === 'reports' ? 'figures' : view) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 function drawState() {
   const s = info.status, n = $('#state');
@@ -130,9 +155,9 @@ function drawState() {
 const typing = () => main.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
 async function refresh() {
   try {
-    const old = JSON.stringify([info && info.facts, info && info.reminders, info && info.tasks, info && info.status]);
+    const old = JSON.stringify([info && info.facts, info && info.reminders, info && info.tasks, info && info.status, info && info.figures]);
     info = await api('overview'); drawState();
-    let changed = old !== JSON.stringify([info.facts, info.reminders, info.tasks, info.status]);
+    let changed = old !== JSON.stringify([info.facts, info.reminders, info.tasks, info.status, info.figures]);
     if (view === 'day' && !words && !filter) {
       const fresh = await api('log?' + new URLSearchParams(rows.length ? {after: rows[0].id} : {}));
       if (fresh.length) { rows = fresh.concat(rows); changed = true; }
@@ -143,7 +168,7 @@ async function refresh() {
 }
 async function go() {
   view = views[location.hash.slice(1)] ? location.hash.slice(1) : 'day';
-  if (view === 'day' || view === 'reports') await load();
+  if (view === 'day' || KIND[view]) await load();
   draw(); scrollTo(0, 0);
 }
 addEventListener('hashchange', go);
