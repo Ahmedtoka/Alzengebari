@@ -42,7 +42,7 @@ elevenlabs_voice_id = "..."   # optional, from the ElevenLabs voice library
 
 The key needs access to ElevenLabs Agents. The first call creates a private agent named
 "Alzengebari phone" and its tool in that account. Work asked for by voice follows the same
-rules as a message, and approval is still a tap in the app, never a spoken yes.
+rules as a message, and see "approved aloud" below for how a spoken yes works.
 
 From the phone, `وقف` stops the current request and `ابدأ من جديد` starts a new conversation.
 
@@ -79,4 +79,4 @@ Claude picks a name and nothing else, so write the command to be read only by it
 
 ## Saying yes in a call
 
-Starting work on the laptop can be approved aloud: the voice asks «موافق أبدأ؟» and the work starts only if what the user says after that is a clear yes, judged by word lists. Commands, replacing files and every other risky step still need a tap in the app.
+Starting work on the laptop can be approved aloud: the voice asks «موافق أبدأ؟» and the work starts only if what the user says after that is a clear yes, judged by word lists. No card is sent while they are on the call. If work asked for in a call later reaches a step that needs approval (a command, replacing a file), the voice says what the step does and asks the same way, ringing the user if they have hung up; each step needs its own yes. Without an answer a card is sent, and if that runs out after 10 minutes the user gets a message, not a call. Work asked for in writing is approved with a tap.
