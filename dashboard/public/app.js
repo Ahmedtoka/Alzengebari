@@ -40,7 +40,7 @@ const STEPS = {Read: 'Read a file', Write: 'Wrote a file', Edit: 'Edited a file'
   cancel_reminder: 'Cancelled a reminder', run_on_laptop: 'Sent work to the laptop', call_me: 'Called you', send_file: 'Sent you a file', Glob: 'Looked for files', Grep: 'Searched in files', ToolSearch: 'Got a tool ready', last_chat: 'Read the last chat', live_report: 'Read a live report'};
 const RESULT = {ask: ' (asked first)', deny: ' (not allowed)'};
 // The assistant writes its log in Arabic, the language of the conversation; its titles are shown in English.
-const TITLES = [[/^مكالمة (\d+) ثانية$/, 'Call, $1 seconds'], [/^مكالمة ما اتردش عليها$/, 'Missed call'], [/^وافقت: /, 'Approved: '], [/^اترفض أو وقته خلص: /, 'Refused or expired: '],
+const TITLES = [[/^مكالمة (\d+) ثانية$/, 'Call, $1 seconds'], [/^مكالمة ما اتردش عليها$/, 'Missed call'], [/^وافقت: /, 'Approved: '], [/^وقته خلص: /, 'Timed out: '], [/^اترفض: /, 'Declined: '], [/^اترفض أو وقته خلص: /, 'Refused or expired: '],
   [/^وافقت بصوتك: /, 'Approved aloud: '], [/^نتيجة: /, 'Result: '], [/^تقرير /, 'Report '], [/^من الداش بورد: /, 'From the dashboard: '], [/^ملف منك: /, 'File from you: '], [/^ملف اتبعتلك: /, 'File sent to you: '],
   [/^شغل مستني اللاب توب$/, 'Work waiting for the laptop'], [/^اللاب توب اتوصّل$/, 'Laptop connected'], [/^اللاب توب فصل$/, 'Laptop disconnected'], [/^حفظ معلومة$/, 'Saved a fact'], [/^مسح معلومة$/, 'Forgot a fact'],
   [/^جه ميعاد مكالمة$/, 'Time for a call'], [/^جه ميعاد شغل$/, 'Time for some work'], [/^جه ميعاد$/, 'Reminder'],

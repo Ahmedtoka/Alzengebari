@@ -143,10 +143,14 @@ class Agent:
 
     async def _can_use(self, tool: str, args: dict[str, Any], ctx: Any) -> PermissionResultAllow | PermissionResultDeny:
         d = self.policy.decide(tool, args)
-        if d.kind == "ask" and await self.approvals.ask(d.title, d.detail):
-            # The world may have changed while the card was waiting.
-            if self.policy.decide(tool, args) == d:
-                return PermissionResultAllow(updated_input=args)
+        if d.kind == "ask":
+            if await self.approvals.ask(d.title, d.detail):
+                # The world may have changed while the card was waiting.
+                if self.policy.decide(tool, args) == d:
+                    return PermissionResultAllow(updated_input=args)
+            elif getattr(self.approvals, "expired", False):
+                return PermissionResultDeny(message="Nobody answered the approval card in time, so this step was not done. The user did not refuse it: "
+                                                    "never say they did. Say the time ran out and that they can ask again. Do not try it again yourself.")
         return PermissionResultDeny(message=d.detail if d.kind == "deny" else "The user refused this step.")
 
     def options(self, resume: str | None) -> ClaudeAgentOptions:

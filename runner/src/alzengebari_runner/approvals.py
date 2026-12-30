@@ -21,35 +21,31 @@ class Approvals:
         self._pending: dict[str, asyncio.Future[bool]] = {}
         self._early: dict[str, dict[str, Any]] = {}
         self._lock = asyncio.Lock()
+        self.expired = False  # the last card closed without an answer
 
     @staticmethod
     def is_answer(msg: dict[str, Any]) -> bool:
         return msg["text"].strip() in (YES, NO)
 
     async def ask(self, title: str, detail: str, aloud: Callable[[], Awaitable[bool | None]] | None = None) -> bool:
-        """`aloud` listens for the answer in a call: None means it was not given there, and the card stays open."""
+        """`aloud` asks in the call first; a card is sent only if that gives no answer (None)."""
         async with self._lock:  # one card at a time
+            self.expired = False
+            if aloud and (said := await aloud()) is not None:
+                return said
             card = await self._post(f"{CARD}\n{title}\n\n{detail}")
             fut = asyncio.get_running_loop().create_future()
             self._pending[card] = fut
-            ear = asyncio.create_task(self._listen(aloud, card, fut)) if aloud else None
             try:
                 if early := self._early.pop(card, None):
                     await self.answer(early)
                 return await asyncio.wait_for(fut, self._timeout)
             except asyncio.TimeoutError:
-                await self._post("عدّى 10 دقايق من غير رد، فاعتبرتها لأ وما عملتش الخطوة دي.")
+                self.expired = True
+                await self._post("استنيت موافقتك 10 دقايق وما جاش رد، فقفلت الكارت وما عملتش الخطوة دي. لو لسه عايزها اطلبها تاني.")
                 return False
             finally:
                 self._pending.pop(card, None)
-                if ear and not fut.done():
-                    ear.cancel()
-
-    async def _listen(self, aloud: Callable[[], Awaitable[bool | None]], card: str, fut: asyncio.Future[bool]) -> None:
-        said = await aloud()
-        if said is not None and not fut.done():
-            fut.set_result(said)
-            await self._post(f"{YES if said else NO} بصوتك في المكالمة", card)
 
     async def answer(self, msg: dict[str, Any]) -> bool:
         """Takes the user's tap. False if no open card matches."""

@@ -149,6 +149,20 @@ def test_laptop_leaving_or_stopped(tmp_path):
     linked(work)
 
 
+def test_the_laptop_learns_that_a_card_ran_out_of_time():
+    class Late(Host):
+        expired = True
+
+        async def ask(self, title, detail):
+            return False
+
+    async def work(line, lap, h, c):
+        assert not await lap.ask("x", "y") and lap.expired
+        h.expired = False
+        assert not await lap.ask("x", "y") and not lap.expired
+    linked(work, Late())
+
+
 def test_laptop_needs_its_token():
     async def go():
         s = asyncio.create_task(LaptopLine(Host(), TOKEN).listen("127.0.0.1", 18792))
@@ -561,11 +575,47 @@ def test_a_yes_said_in_a_call_starts_laptop_work(tmp_path):
         return await asyncio.gather(go(["موافق."]), go(["آه يا باشا، ابدأ."]), go(["لأ، استنى"]), go(["هو هيعمل إيه؟", "موافق"]), go([]),
                                     go(["موافق"], title="يشغّل أمر"))
     yes, warm, no, twice, gone, tap = asyncio.run(all_of())
-    assert yes[0] is True and yes[1][1][0].startswith("✅ موافق") and yes[1][1][1]  # tied to its card, so the app closes it
-    assert warm[0] is True and no[0] is False and no[1][1][0].startswith("❌ لأ")
+    assert yes[0] is True and warm[0] is True and no[0] is False
+    assert not yes[1] and not warm[1] and not no[1]  # answered in the call: no card is sent
     assert twice[0] is True and "again" in twice[2][1]
-    assert gone[0] is None and len(gone[1]) == 2 and "لسه ما بدأش" in gone[1][1][0]  # they hung up: the card still waits, and they are told
-    assert tap[0] is None and "tap" in tap[2][0]  # a risky step is never approved by voice
+    assert gone[0] is None and len(gone[1]) == 2 and "لسه ما بدأش" in gone[1][0][0] and "🔐" in gone[1][1][0]  # they hung up: now a card
+    assert tap[0] is True and not tap[1] and "يشغّل أمر" in tap[2][0] and "شوف الملفات" in tap[2][0]  # a step is asked about too, and named
+
+
+def test_a_step_found_after_hanging_up_rings_and_asks(tmp_path):
+    from types import SimpleNamespace
+
+    async def go(said, from_call=True, picks_up=True):
+        p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        (tmp_path / "k").write_text("x" * 40)
+        p.from_call, rang = from_call, []
+
+        async def call(reason, say="", during=None):
+            rang.append(say)
+            if not picks_up:
+                return
+            s = SimpleNamespace(done=asyncio.Event(), _user_speech=[], agent_speech=[], notify=lambda *a, **k: None)
+            t = asyncio.create_task(during(s))
+            await asyncio.sleep(0.05)
+            s._user_speech.append((__import__("time").time(), 0, "موافق"))  # before the question: does not count
+            s.agent_speech.append((__import__("time").time(), "عايز أعرض الملفات. موافق أبدأ؟"))
+            await asyncio.sleep(0.25)
+            if said:
+                s._user_speech.append((__import__("time").time(), 0, said))
+                await asyncio.sleep(1.2)
+            s.done.set()
+            await t
+        p.call = call
+        got = await asyncio.wait_for(p.ask_step("يشغّل أمر", "git status"), 5)
+        reused = await p._agreed(p.session) if p.session else False
+        return got, len(rang), reused, "git status" in "".join(rang)
+
+    async def all_of():
+        return await asyncio.gather(go("موافق"), go("لأ"), go(""), go("", picks_up=False), go("موافق", from_call=False))
+    yes, no, gone, missed, chat = asyncio.run(all_of())
+    assert yes == (True, 1, False, True) and no[:2] == (False, 1)
+    assert gone[:2] == (None, 1) and missed[:2] == (None, 1)  # then a card
+    assert chat[:2] == (None, 0)  # asked for in writing: a card, no ring
 
 
 def test_a_yes_said_with_call_me_when_done_or_misheard_still_counts():
@@ -621,3 +671,63 @@ def test_a_yes_before_hanging_up_starts_the_work_after_the_call(tmp_path):
         return done, await p._call_back()
     done, after = asyncio.run(words())
     assert done == JUST_DONE and after.startswith("Nothing") and "already said yes" in GO_ON
+
+
+def test_a_card_that_ran_out_of_time_sends_a_message_and_does_not_ring(tmp_path):
+    from alzengebari_runner.policy import START_WORK
+
+    async def go(title, jobs=0, tap=None):
+        r, relay, store, say = make()
+        r.approvals._timeout = 0.03
+        p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        p.ring_back, rang = True, []
+
+        async def call(*a, **k):
+            rang.append(a)
+        p.call = call
+        r.laptop_jobs = set(range(jobs))
+        assert not await r.ask(title, "شوف الملفات")
+        await p.tell("ما اتعملش", final=True)
+        return len(rang), r.expired, r.journal.search("وقته خلص")
+
+    rang, expired, logged = asyncio.run(go(START_WORK))
+    assert rang == 0 and expired and logged
+    assert asyncio.run(go("يشغّل أمر", jobs=1))[0] == 0
+    assert asyncio.run(go(START_WORK, jobs=1))[0] == 1  # other work still owes them a call
+
+
+def test_the_call_that_asks_runs_beside_the_question(tmp_path):
+    from types import SimpleNamespace
+
+    async def go(answered):
+        posts = []
+
+        async def post(t):
+            posts.append(t)
+        client = SimpleNamespace(create_call=lambda reason: {"call": {"call_id": "c"}, "join": {}})
+        p = Phone(client, post, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        (tmp_path / "k").write_text("x" * 40)
+        p.from_call = True
+        s = SimpleNamespace(done=asyncio.Event(), answered=asyncio.Event(), _user_speech=[], agent_speech=[], notify=lambda *a, **k: None)
+        agent = SimpleNamespace(session=None)
+
+        async def run(info, join, relay=None):
+            agent.session = s
+            assert "git push" in info.reason
+            if answered:
+                s.answered.set()
+                await asyncio.sleep(0.2)
+                s.agent_speech.append((time.time(), "هيرفع الشغل. موافق أبدأ؟"))
+                await asyncio.sleep(0.2)
+                s._user_speech.append((time.time(), 0, "موافق"))
+                await asyncio.sleep(1.5)
+            s.done.set()
+            return SimpleNamespace(answered=answered, duration_s=1, end_reason="end_call", transcript=[])
+        agent.run = run
+        p._voice_agent = lambda: agent
+        got = await asyncio.wait_for(p.ask_step("يشغّل أمر", "git push"), 5)
+        on_call = p._live() is s
+        await asyncio.gather(*p._calls)
+        return got, on_call, p.busy, len(posts)
+    assert asyncio.run(go(True)) == (True, True, False, 0)  # the work goes on while they are still on the line
+    assert asyncio.run(go(False)) == (None, False, False, 1)

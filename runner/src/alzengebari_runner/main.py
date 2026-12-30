@@ -119,10 +119,19 @@ class Runner:
             phone = self.phone
             aloud = lambda: phone.consent(detail)  # noqa: E731
         elif self.phone:
-            self.phone.waiting(title)
+            phone = self.phone
+            aloud = lambda: phone.ask_step(title, detail)  # noqa: E731
         ok = await self.approvals.ask(title, detail, aloud)
-        self.journal.add("approval", ("وافقت: " if ok else "اترفض أو وقته خلص: ") + title, detail)
+        expired = not ok and self.approvals.expired
+        # Nothing to tell them by phone: the message is enough. Other work still going on keeps its call.
+        if expired and self.phone and len(self.laptop_jobs) <= (title != START_WORK):
+            self.phone.ring_back = False
+        self.journal.add("approval", ("وافقت: " if ok else "وقته خلص: " if expired else "اترفض: ") + title, detail)
         return ok
+
+    @property
+    def expired(self) -> bool:
+        return self.approvals.expired
 
     def note(self, kind: str, title: str, detail: str) -> None:
         self.journal.add(kind, f"اللاب توب: {title}", detail)

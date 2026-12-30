@@ -160,6 +160,7 @@ class VoiceAgent:
         self.name_of = name_of  # LiveKit identity (device_<id>) → spoken name; None = unknown
         self.before_tool = before_tool
         self.end_call_tool = end_call_tool
+        self.session: CallSession | None = None  # the call going on, or the last one
         self.tool_timeout_s = tool_timeout_s
         self.ring_timeout_s = ring_timeout_s
         self.max_duration_s = max_duration_s
@@ -170,7 +171,7 @@ class VoiceAgent:
         """Runs one call until it ends. `join` is the JoinInfo from the relay (livekit_url,
         livekit_token). With `relay` (a RelayClient), the session also ends when the relay
         says the call is over, and hangs it up on the relay at the end. Setting `stop` hangs up."""
-        session = CallSession(self, info, relay)
+        session = self.session = CallSession(self, info, relay)
         stopper = asyncio.create_task(_on_set(stop, lambda: session.finish("stopped"))) if stop else None
         try:
             await session.run(join["livekit_url"], join["livekit_token"])

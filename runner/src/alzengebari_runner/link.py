@@ -105,7 +105,7 @@ class LaptopLine:
             log.warning("%s for the laptop failed: %s", m["type"], type(e).__name__)
             ok = False
         try:
-            await ws.send(json.dumps({"type": "answer", "id": m["id"], "ok": ok}))
+            await ws.send(json.dumps({"type": "answer", "id": m["id"], "ok": ok, "expired": not ok and getattr(self.host, "expired", False) is True}))
         except ConnectionClosed:
             log.warning("the laptop left before its answer")
 
@@ -138,6 +138,7 @@ class Laptop:
         self.ws: Any = None
         self._waiting: dict[str, asyncio.Future[bool]] = {}
         self._jobs: dict[str, asyncio.Task[Any]] = {}
+        self.expired = False  # the last approval asked for ran out of time
 
     async def _call(self, m: dict[str, Any]) -> bool:
         if not self.ws:
@@ -193,6 +194,7 @@ class Laptop:
                         elif m["type"] == "stop" and m["id"] in self._jobs:
                             self._jobs[m["id"]].cancel()
                         elif m["type"] == "answer" and (f := self._waiting.get(m["id"])) and not f.done():
+                            self.expired = m.get("expired") is True
                             f.set_result(m["ok"] is True)
             except Exception as e:
                 log.warning("no line to the assistant: %s", type(e).__name__)
