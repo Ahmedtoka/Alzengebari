@@ -61,6 +61,9 @@ class Policy:
         self.desk = False
         # This conversation has read words that are not the user's: work it starts elsewhere or later needs a tap.
         self.outside = False
+        # Milder: it has read figures or notes from the user's own systems, where names were typed by others.
+        # Asking the laptop stays free, as it asks for itself; only what lasts needs a tap.
+        self.data = False
         if not roots:
             raise ValueError("at least one folder is needed")
         self.writable = [r.resolve(strict=True) for r in roots]
@@ -107,7 +110,7 @@ class Policy:
 
     def decide(self, tool: str, args: dict[str, Any]) -> Decision:
         if tool in MIND:
-            return self._mind(tool.removeprefix("mcp__phone__"), args) if self.outside else Decision("allow")
+            return self._mind(tool.removeprefix("mcp__phone__"), args) if self.outside or (self.data and tool != f"mcp__phone__{LAPTOP}") else Decision("allow")
         if tool in TOOLS and tool not in self.tools:
             return Decision("deny", detail=f"{tool} is not available here")
         if tool in ("Glob", "Grep"):

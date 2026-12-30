@@ -230,8 +230,9 @@ class Phone:
                 raw.unlink(missing_ok=True)
             return
         if self.on_meeting:
-            await self.on_meeting(when, seconds, text if whole else "(كتابة سريعة من غير أسماء المتكلمين، وممكن يكون ناقصها حتت)\n" + text)
-        raw.unlink(missing_ok=True)
+            await self.on_meeting(when, seconds, text if whole else "(كتابة سريعة من غير أسماء المتكلمين، وممكن يكون ناقصها حتت. التسجيل محفوظ وهيتكتب كامل بعدين)\n" + text)
+        if whole:  # otherwise it is tried again at the next start
+            raw.unlink(missing_ok=True)
 
     def _live(self) -> Any:
         if self.recorder:  # in a meeting nobody can be asked or told anything

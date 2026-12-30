@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
@@ -44,15 +45,17 @@ MEMORY = """
 asking, and only when the user themself says them. When they ask about something from before, use search_log first.
 - Meetings they recorded are files in the Meetings folder, named by day and time, with the summary first and then every word. \
 When they ask about a meeting, find it there and answer from it.
+- To record a meeting now they tap "Record a meeting" on the app's home screen, or call you and say «ابدأ الميتينج». You cannot start the recording from here: tell them that in one line.
 - For anything at a later time use remind. "كلمني الساعة ..." is remind with how=call.
 {laptop}
 What you know about the user:
 {facts}"""
 LAPTOP = """- The user's projects and files are on their laptop, not here. Use run_on_laptop for them, passing the whole request. \
 The laptop is {state}. It can also read the user's last Claude chat on a project ("آخر شات"), find any of their Claude chats and say what is in it, read the files of all their projects (without changing them), say which projects they worked on in the last days, answer any question about their live systems for any period (sales, stock, clients, returns, attendance, transfers), \
-read their Outlook mail, find and read their Excel files, start a chat in their Claude app or write in one, and do coding work on a separate copy of a project. Everything else you do yourself, at once.
-- {know} holds notes the laptop keeps up to date: projects/ (where each project stands), latest/ (the last figures read from the systems, and new mail, with their time), and night reports. \
+read their Outlook mail (nothing can send, move or delete mail; for that offer a draft or say it is theirs to do), find and read their Excel files, start a chat in their Claude app or write in one, and do coding work on a separate copy of a project. Everything else you do yourself, at once.
+- {know} holds notes the laptop keeps up to date: projects/ (where each project stands), latest/ (the last figures read from the systems, and new mail, with their time), and night/ (what was done each night: use it for "عملت إيه بالليل"). \
 When the laptop is off, or they only ask where a project stands or what was done at night, answer from there at once and say the note's time.
+- Coding work "at night": pass it on with run_on_laptop, saying it is for tonight. The laptop starts it at 1 and the result comes in the morning by itself, so set no reminder.
 - When they ask for a report as a file, make_sheet and send_file. Live figures for it come from the laptop, so pass the whole wish there.
 - Results you remember are old. When they ask for the latest, an update or how things stand, always get a new reading with run_on_laptop, \
 even if you have one from minutes ago. Answer from what you remember only if they ask what an earlier result said, or the laptop is off (then say its time)."""
@@ -154,10 +157,17 @@ class Agent:
     async def _seen(self, data: Any, tool_use_id: str | None, ctx: Any) -> dict[str, Any]:
         if data["tool_name"] == "WebSearch":
             self.policy.know(json.dumps(data.get("tool_response"), ensure_ascii=False, default=str))
-        if data["tool_name"] in ("WebSearch", "WebFetch", "mcp__phone__search_log", "mcp__phone__find_mail", "mcp__phone__read_mail", "mcp__phone__mail_attachment", "mcp__phone__read_sheet", "mcp__phone__read_chat",
-                                 "mcp__phone__write_chat", "mcp__phone__query_system") or (
-                data["tool_name"] == "Read" and {"Inbox", "Know", "Meetings"} & set(Path(str(data["tool_input"].get("file_path", ""))).parts)):
+        if data["tool_name"] in ("WebSearch", "WebFetch", "mcp__phone__search_log", "mcp__phone__find_mail", "mcp__phone__read_mail", "mcp__phone__mail_attachment", "mcp__phone__read_sheet") or (
+                data["tool_name"] == "Read" and ({"Inbox", "Meetings"} & set(Path(str(data["tool_input"].get("file_path", ""))).parts) or Path(str(data["tool_input"].get("file_path", ""))).name == "mail.md")):
             self.policy.outside = True
+        elif data["tool_name"] in ("mcp__phone__query_system", "mcp__phone__live_report", "mcp__phone__read_chat", "mcp__phone__write_chat"):
+            self.policy.data = True
+        elif data["tool_name"] in ("Read", "Grep", "Glob"):
+            seen = json.dumps([data["tool_input"], data.get("tool_response")], ensure_ascii=False, default=str)
+            if data["tool_name"] == "Grep" and re.search(r"mail\.md|Inbox|Meetings", seen):
+                self.policy.outside = True
+            elif "Know" in seen:
+                self.policy.data = True
         return {}
 
     def _memory(self) -> str:

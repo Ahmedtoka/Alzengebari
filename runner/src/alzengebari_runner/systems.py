@@ -27,6 +27,8 @@ _NEVER = re.compile(r"\b(insert|update|delete|replace|drop|alter|create|truncate
                     r"|analyze|optimize|rename|install|shutdown|load_extension|writefile|readfile|edit|processlist|mysql|variables|grants)\b(?!\s*\()|"
                     r"\b(load_file|sleep|benchmark|get_lock|release_lock|load_extension|writefile|readfile|edit|sys_exec|sys_eval)\s*\(|:=|--|/\*|#", re.I)
 _SECRET = re.compile(r"passw|passwd|remember_token|secret|api_?key|access_token|refresh_token|private_key|two_factor|otp|(^|[^a-z])(token|pin|pin_code|hash)([^a-z]|$)|_token\b", re.I)
+# Every column at once would bring secret ones under other names; a * between two values is only a multiplication.
+_EVERY = re.compile(r"(?:^|[.,(]|\b(?:select|all|distinct|distinctrow|straight_join|high_priority|sql_\w+))\s*\*", re.I)
 _HASH = re.compile(r"\$2[aby]\$\d\d\$[./A-Za-z0-9]{40,}|\$argon2\S+")
 
 
@@ -45,8 +47,11 @@ def load(p: Path) -> tuple[dict[str, System], tuple[str, ...]]:
     return {n: System(str(s["about"]), str(s["app"]), str(s.get("kind", "mysql"))) for n, s in cfg["systems"].items()}, tuple(cfg["ssh"])
 
 
-def check(sql: str) -> str:
+def check(sql: str, kind: str = "mysql") -> str:
     """The query on one line. Raises ValueError unless it is a single question that only reads."""
+    # SQLite has no backslash escapes, and to it "x" and t.'x' can be column names.
+    if '"' in sql or (kind != "mysql" and "\\" in sql) or re.search(r"\.\s*'", _QUOTED.sub(lambda m: "''" if m[0][0] == "'" else m[0], sql)):
+        raise ValueError("write text in single quotes only" + (", without backslashes" if kind != "mysql" else ""))
     sql = sql.strip().rstrip(";").strip()
     if not sql or len(sql) > 6000 or "\0" in sql:
         raise ValueError("write one query of at most 6000 characters")
@@ -59,6 +64,8 @@ def check(sql: str) -> str:
         raise ValueError(f"«{m[0].strip()}» is not allowed: this only reads")
     if m := _SECRET.search(re.sub(r"\s'x'\s", " ", names)):
         raise ValueError(f"«{m[0].strip()}» is off limits: passwords and keys are never read")
+    if _EVERY.search(re.sub(r"\bcount\s*\(\s*\*\s*\)", "count(1)", bare, flags=re.I)):
+        raise ValueError("name the columns you need instead of *: DESCRIBE the table to see them")
     # Line breaks outside quotes only separate words; inside quotes they would be sent as they are, so they are refused.
     if any("\n" in q or "\r" in q for q in _QUOTED.findall(sql)):
         raise ValueError("no line breaks inside text")
@@ -95,7 +102,7 @@ def show(out: str) -> str:
 
 
 async def ask(s: System, ssh: tuple[str, ...], sql: str) -> str:
-    query = check(sql)
+    query = check(sql, s.kind)
     p = await asyncio.create_subprocess_exec(*ssh, remote(s), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
         out, err = await asyncio.wait_for(p.communicate((f"SET SESSION max_statement_time={QUERY_S};\n{query};\n" if s.kind == "mysql" else query).encode()), WAIT_S)
