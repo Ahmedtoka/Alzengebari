@@ -41,13 +41,17 @@ NOT_YET = ("You will ring them with the result, but the work has NOT started: it
            "They should not hang up before answering.")
 QUESTION = "موافق أبدأ"
 ASK_WITHIN = 10  # seconds for the voice to ask the question
-_MORE_YES = re.compile(r"(?<!\w)(?:موافقة|موافقه|أوافق|اوافق|ابدأ|إبدأ|ابدا|ابدئي|ابدأي|يلا|اتفضل|اتفضلي|آه|اه|أه|أيوا|ايوا|كمل|كمّل|نفذ|نفّذ|اشتغل|شغال)(?!\w)")
+_MORE_YES = re.compile(r"(?<!\w)(?:موافقة|موافقه|موفق|موفّق|أوافق|اوافق|ابدأ|إبدأ|ابدا|ابدئي|ابدأي|يلا|اتفضل|اتفضلي|آه|اه|أه|أيوا|ايوا|كمل|كمّل|نفذ|نفّذ|اشتغل|شغال)(?!\w)")
 _PADDING = re.compile(r"(?<!\w)(?:يا\s+(?:باشا|حبيبي|ريس|معلم|زنجباري)|على طول|دلوقتي|بقى|بقي|خلاص|الشغل)(?!\w)")
+
+# "Yes, hang up and call me when you finish": how to hear the result, not a condition on the yes.
+_RING_ME = re.compile(r"(?<!\w)و?(?:(?:لما|أول ما|اول ما)\s+تخلص\s+(?:كلمني|اتصل بيا|رن عليا)|(?:كلمني|اتصل بيا|رن عليا)\s+(?:لما|أول ما|اول ما)\s+تخلص"
+                      r"|خلص\s+وكلمني|(?:اقفل|إقفل|قفل|وقف)\s+السكة)(?!\w)")
 
 
 def _verdict(said: str) -> str:
     from agentring.voice.consent import answer
-    return answer(_PADDING.sub(" ", _MORE_YES.sub("موافق", said)))
+    return answer(_PADDING.sub(" ", _MORE_YES.sub("موافق", _RING_ME.sub(" ", said))))
 
 
 class NotReady(Exception):

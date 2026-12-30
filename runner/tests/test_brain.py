@@ -566,3 +566,11 @@ def test_a_yes_said_in_a_call_starts_laptop_work(tmp_path):
     assert twice[0] is True and "again" in twice[2][1]
     assert gone[0] is None and len(gone[1]) == 2 and "لسه ما بدأش" in gone[1][1][0]  # they hung up: the card still waits, and they are told
     assert tap[0] is None and "tap" in tap[2][0]  # a risky step is never approved by voice
+
+
+def test_a_yes_said_with_call_me_when_done_or_misheard_still_counts():
+    from alzengebari_runner.phone import _verdict
+    for said in ("موفق.", "موفق. وقف السكة ولما تخلص كلمني.", "موافق، خلص وكلمني", "آه، اقفل السكة وكلمني لما تخلص"):
+        assert _verdict(said) == "yes", said
+    for said in ("مش موفق", "لأ، كلمني لما تخلص", "موافق بس استنى", "ولما تخلص كلمني", "وقف", "موافق، وقف الشغل", "مش موافق. وقف السكة"):
+        assert _verdict(said) != "yes", said
