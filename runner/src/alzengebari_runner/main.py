@@ -114,6 +114,8 @@ class Runner:
         return m.get("from") == "user" and m.get("device_id") in {d["device_id"] for d in devices}
 
     async def ask(self, title: str, detail: str) -> bool:
+        if self.phone:
+            self.phone.waiting(title)
         ok = await self.approvals.ask(title, detail)
         self.journal.add("approval", ("وافقت: " if ok else "اترفض أو وقته خلص: ") + title, detail)
         return ok
@@ -183,6 +185,8 @@ class Runner:
             await self.reply("💻 " + answer)
         except RelayError as e:
             log.error("could not send the laptop's answer: %s", e)
+        if self.phone:
+            await self.phone.tell(answer, final=len(self.laptop_jobs) <= 1)  # this one is still counted
 
     # from the dashboard
     def command(self, c: dict[str, Any]) -> None:
@@ -478,6 +482,7 @@ async def serve(cfg: dict[str, Any]) -> None:
             return (f"\n- دلوقتي {datetime.now():%A %Y-%m-%d %H:%M}.\nاللي تعرفه عن صاحب المكالمة:\n{journal.about_user()}")
         r.phone = Phone(client, r.reply, spoken, about=about, note=journal.add, voice=cfg.get("elevenlabs_voice_id"), state_file=HOME / "elevenlabs.json",
                         key_file=Path(cfg.get("elevenlabs_key_file") or HOME / "elevenlabs.txt"))
+        r.phone.pending = lambda: bool(r.laptop_jobs or journal.tasks())
         policy = Policy([Path(f) for f in cfg["folders"]], [t for t in TOOLS if t != "Bash"] if server else TOOLS)
         r.policy, policy.outside = policy, bool(store.get_state("outside"))
         r.agent = Assistant(policy, r, cfg.get("model"), "on a server that is always on" if server else "on their own Windows PC")

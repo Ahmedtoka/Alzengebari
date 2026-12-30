@@ -412,3 +412,49 @@ def test_password_notes_are_off_limits_but_code_is_not(tmp_path):
         assert read(n) == "deny" and any(fnmatch.fnmatchcase(n, g) for g in SECRET_GLOBS), n
     for n in ("PasswordController.php", "TokenService.ts", "Accounts.vue", "environment.php", "README.md"):
         assert read(n) == "allow" and not any(fnmatch.fnmatchcase(n, g) for g in SECRET_GLOBS), n
+
+
+def test_a_call_hears_of_approvals_and_results_and_rings_back(tmp_path):
+    async def go():
+        r, relay, store, say = make()
+        r.line = FakeLine()
+        r.line.online = True
+        gate = asyncio.Event()
+
+        async def slow(text):
+            await gate.wait()
+            return "النتيجة"
+        r.line.run = slow
+
+        async def hand_on(text):
+            r.to_laptop(text)
+            return "بدأت"
+        r.agent.fn = hand_on
+        p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        p.pending = lambda: bool(r.laptop_jobs or r.journal.tasks())
+        rung, notes = [], []
+
+        async def ring(reason, failed=None, say=""):
+            rung.append(say)
+        p.call = ring
+        assert "Nothing" in await p._call_back() and not p.ring_back
+
+        class Session:
+            done = asyncio.Event()
+
+            def notify(self, text, **k):
+                notes.append((text, k.get("trusted", True)))
+        await p._run_task("آخر شات")
+        p.session = Session()
+        await until(lambda: notes)
+        assert notes[0] == ("(News of the work you started.)\nبدأت", False)
+        assert "ring them" in await p._call_back()
+        p.waiting("يبدأ شغل")
+        assert "tap" in notes[1][0]
+        Session.done.set()  # they hung up
+        gate.set()
+        await until(lambda: rung)
+        assert "النتيجة" in rung[0] and len(notes) == 2 and not p.ring_back and "💻 النتيجة" in relay.sent
+        await p.tell("تاني")
+        assert len(rung) == 1
+    asyncio.run(go())
