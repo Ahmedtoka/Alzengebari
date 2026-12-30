@@ -91,6 +91,7 @@ class Runner:
         self.jobs: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.running: asyncio.Task[Any] | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._noted: dict[int, int] = {}  # reminders already in the log, by the time they were due
 
     async def post(self, text: str) -> str:
         for wait in (1, 3, 9, 0):
@@ -229,19 +230,21 @@ class Runner:
                         await self._due(r)
                     except RelayError:
                         log.warning("could not deliver a reminder; it will be tried again")
-                        self.journal.put_back(r["id"])
+                        self.journal.put_back(r)
                 await self._daily()
             except Exception:
                 log.exception("the clock missed something")
             await asyncio.sleep(5)
 
     async def _due(self, r: dict[str, Any]) -> None:
-        self.journal.add("reminder", {'call': 'جه ميعاد مكالمة', 'task': 'جه ميعاد شغل'}.get(r['how'], 'جه ميعاد'), r["text"])
+        if self._noted.get(r["id"]) != r["due"]:  # tried again after a failure: already in the log
+            self._noted[r["id"]] = r["due"]
+            self.journal.add("reminder", {'call': 'جه ميعاد مكالمة', 'task': 'جه ميعاد شغل'}.get(r['how'], 'جه ميعاد'), r["text"])
         if r["late"]:
             await self.post(f"⏰ فات ميعاده وأنا مش شغال: {r['text']}")
         elif r["how"] == "task":
             self.queue({"text": r["text"], "panel": True, "auto": True})
-        elif r["how"] == "call" and self.phone and self.phone.ready and self.ring(r["text"]):
+        elif r["how"] == "call" and self.phone and self.phone.ready and self.ring(r["text"], lambda: self.journal.put_back(r)):
             pass
         else:
             await self.post(f"⏰ {r['text']}")
@@ -278,10 +281,10 @@ class Runner:
             if self.phone:
                 self._spawn(self.phone.answer(ev))
 
-    def ring(self, reason: str) -> bool:
+    def ring(self, reason: str, failed: Callable[[], None] | None = None) -> bool:
         if not self.phone or self.phone.busy:
             return False
-        self._spawn(self.phone.call(reason))
+        self._spawn(self.phone.call(reason, failed))
         return True
 
     def take_new(self) -> None:

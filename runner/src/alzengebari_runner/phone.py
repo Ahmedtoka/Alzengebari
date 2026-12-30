@@ -101,15 +101,21 @@ class Phone:
         finally:
             self.busy = False
 
-    async def call(self, reason: str) -> None:
-        """Ring the user."""
+    async def call(self, reason: str, failed: Callable[[], None] | None = None) -> None:
+        """Ring the user. `failed` is called instead of a message when the call could not even be placed."""
         if self.busy:
             return
         self.busy = True
         try:
             from agentring.voice.session import CallInfo
             agent = self._voice_agent()
-            made = await asyncio.to_thread(self.client.create_call, reason)
+            try:
+                made = await asyncio.to_thread(self.client.create_call, reason)
+            except RelayError as e:
+                if not failed:
+                    raise
+                log.warning("could not place a call; it will be tried again: %s", e)
+                return failed()
             res = await agent.run(CallInfo(made["call"]["call_id"], reason), made["join"], relay=self.client)
             if not res.answered and res.end_reason != "error":
                 await self.post(f"رنّيت عليك وما رديتش. كنت عايز أقولك: {reason}")

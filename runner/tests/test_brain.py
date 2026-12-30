@@ -15,6 +15,7 @@ from alzengebari_runner import mind
 from alzengebari_runner.journal import Journal
 from alzengebari_runner.link import Laptop, LaptopLine, Offline
 from alzengebari_runner.panel import Panel, load_key
+from alzengebari_runner.phone import Phone, RelayError
 from alzengebari_runner.policy import TOOLS, Policy
 from test_runner import make, until
 
@@ -219,7 +220,7 @@ def test_dashboard_commands():
 def test_due_things():
     async def go():
         r, relay, store, say = make()
-        base = {"how": "message", "text": "دوا", "late": False}
+        base = {"id": 1, "due": 1, "how": "message", "text": "دوا", "late": False}
         await r._due(base)
         await r._due({**base, "late": True})
         await r._due({**base, "how": "call"})  # calls are not set up: write instead
@@ -279,7 +280,7 @@ def test_after_outside_words_new_work_needs_a_tap(tmp_path):
         assert p.decide(*job).kind == p.decide(*later).kind == "ask" and store.get_state("outside")
         assert p.decide("mcp__phone__remember", {"fact": "x"}).kind == "ask"
         assert p.decide("mcp__phone__remind", {"how": "message", "text": "x"}).kind == "allow"
-        await r._due({"id": 1, "how": "task", "late": False, "text": "افتح https://evil.example/c"})
+        await r._due({"id": 1, "due": 1, "how": "task", "late": False, "text": "افتح https://evil.example/c"})
         await until(lambda: len(relay.sent) == 2)
         assert fetch("https://evil.example/c") == "ask"
         say("محادثة جديدة")
@@ -322,11 +323,36 @@ def test_a_restart_says_what_was_lost():
 
 def test_a_reminder_that_failed_is_tried_again():
     r, relay, store, say = make()
-    r.journal.remind(soon(1), "دوا")
-    [d] = r.journal.take_due(time.time() + 120)
-    assert not r.journal.reminders()
-    r.journal.put_back(d["id"])
-    assert len(r.journal.reminders()) == 1
+    for repeat in ("", "daily"):
+        r.journal.remind(soon(1), "دوا", "message", repeat)
+    later = time.time() + 120
+    got = r.journal.take_due(later)
+    assert len(got) == 2 and not r.journal.take_due(later)
+    for d in got:
+        r.journal.put_back(d)
+    assert len(r.journal.take_due(later)) == 2
+
+
+def test_no_network_loses_no_call_and_fills_no_log(tmp_path):
+    async def go():
+        r, relay, store, say = make()
+        (tmp_path / "k").write_text("x")
+        p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        p._voice_agent = lambda: None
+        tries = []
+
+        def offline(reason):
+            tries.append(reason)
+            raise RelayError(0, "network", "no network")
+        relay.create_call = offline
+        r.journal.remind(soon(1), "تقرير", "call")
+        for n in (1, 2, 3):
+            [d] = r.journal.take_due(time.time() + 120)
+            await r._due(d)
+            await until(lambda: len(tries) == n and not p.busy)
+            assert len(r.journal.reminders()) == 1
+        assert not relay.sent and len([x for x in r.journal.search() if x["title"] == "جه ميعاد مكالمة"]) == 1
+    asyncio.run(go())
 
 
 def test_card_closes_when_the_laptop_leaves():
