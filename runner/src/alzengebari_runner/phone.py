@@ -39,15 +39,19 @@ CONSENT = ("(The work has not started: it needs the user's yes. The request is: 
 UNCLEAR = ("(That was not a clear yes, so the work has NOT started. Never say it is running or that no approval is needed. "
            "Say in a few words that it has not started yet, then ask again exactly: «موافق أبدأ؟».)")
 AGREED = "(They already said yes, so the work has now started: «{what}». Tell them so in one short sentence, with what it is. Do not ask again.)"
+GO_ON = ("Started. They have already said yes to it, so it goes on by itself, also after they hang up. Tell them in a few words that you are on it. "
+         "The result will arrive as a note.")
+JUST_DONE = "That work has just finished and its result is in the note you got. Tell them the result now. Do not start it again."
 NOT_YET = ("You will ring them with the result, but the work has NOT started: it still needs their yes. Tell them that, and ask exactly: «موافق أبدأ؟». "
            "They should not hang up before answering.")
 QUESTION = "موافق أبدأ"
 ASK_WITHIN = 10  # seconds for the voice to ask the question
-_MORE_YES = re.compile(r"(?<!\w)(?:موافقة|موافقه|موفق|موفّق|أوافق|اوافق|ابدأ|إبدأ|ابدا|ابدئي|ابدأي|يلا|اتفضل|اتفضلي|آه|اه|أه|أيوا|ايوا|كمل|كمّل|نفذ|نفّذ|اشتغل|شغال)(?!\w)")
+_MORE_YES = re.compile(r"(?<!\w)(?:يلا بينا|موافقة|موافقه|موفق|موفّق|أوافق|اوافق|ابدأ|إبدأ|ابدا|ابدئي|ابدأي|يلا|اتفضل|اتفضلي|آه|اه|أه|أيوا|ايوا|كمل|كمّل|نفذ|نفّذ|اشتغل|شغال|يلا بينا)(?!\w)")
 _PADDING = re.compile(r"(?<!\w)(?:يا\s+(?:باشا|حبيبي|ريس|معلم|زنجباري)|على طول|دلوقتي|بقى|بقي|خلاص|الشغل)(?!\w)")
 
 # "Yes, hang up and call me when you finish": how to hear the result, not a condition on the yes.
-_RING_ME = re.compile(r"(?<!\w)و?(?:(?:لما|أول ما|اول ما)\s+تخلص\s+(?:كلمني|اتصل بيا|رن عليا)|(?:كلمني|اتصل بيا|رن عليا)\s+(?:لما|أول ما|اول ما)\s+تخلص"
+# "لأ، خلص وكلمني" turns down staying on the line, not the work; said alone it is still no yes.
+_RING_ME = re.compile(r"(?<!\w)(?:(?:لأ|لا)[\s،,.]+)?و?(?:(?:لما|أول ما|اول ما)\s+تخلص\s+(?:كلمني|اتصل بيا|رن عليا)|(?:كلمني|اتصل بيا|رن عليا)\s+(?:لما|أول ما|اول ما)\s+تخلص"
                       r"|خلص\s+وكلمني|(?:اقفل|إقفل|قفل|وقف)\s+السكة)(?!\w)")
 
 
@@ -72,6 +76,7 @@ class Phone:
         self.session: Any = None  # the last call that asked for work
         self.ring_back = False  # the user asked to be called with the result
         self.held = False  # work is waiting for their yes
+        self._told: tuple[Any, float] = (None, 0.0)  # the call a final result was last given in, and when
         self._counted = 0.0  # an answer given before this has been used
         self.pending: Callable[[], bool] = lambda: False  # work handed on, whose result is still to come
 
@@ -114,10 +119,14 @@ class Phone:
         t = asyncio.create_task(work())
         self._work.add(t)
         t.add_done_callback(self._done)
-        return STARTED + (" You will ring them with the result; they can hang up." if call_when_done else "")
+        got = self._answer(self.session) if self.session else None
+        started = GO_ON if got and _verdict(got[1]) == "yes" else STARTED
+        return started + (" You will ring them with the result; they can hang up." if call_when_done else "")
 
     async def _call_back(self) -> str:
         if not self._work and not self.pending():
+            if self._told[0] is not None and self._told[0] is self._live() and time.time() - self._told[1] < 60:
+                return JUST_DONE
             return "Nothing is being worked on. Start the work first."
         self.ring_back = True
         if self.held:
@@ -147,13 +156,14 @@ class Phone:
             await asyncio.sleep(0.1)  # just asked: let them answer
         return bool(got) and _verdict(got[1]) == "yes"
 
-    @property
-    def in_work_call(self) -> bool:
-        return self._live() is not None
-
     async def consent(self, what: str) -> bool | None:
         """Asks aloud whether work may start. None if the call ended, or stayed unclear, without an answer."""
         if (s := self._live()) is None:
+            # They were asked, said yes and hung up before the work was ready to start: that yes still counts.
+            if self.session is not None and await self._agreed(self.session):
+                self._counted = time.time()
+                log.info("they said yes before hanging up")
+                return True
             return None
         what = " ".join(what.split())[:600]
         self.held = True
@@ -167,6 +177,9 @@ class Phone:
         except asyncio.CancelledError:  # answered with a tap
             self.held = False
             raise
+        if got is None and s.done.is_set() and await self._agreed(s):
+            log.info("they said yes before hanging up")
+            got = True
         self.held, self._counted = got is None, time.time()
         if got is None and s.done.is_set():
             await self.post("الشغل اللي طلبته في المكالمة لسه ما بدأش. مستني موافقتك على الكارت اللي فوق.")
@@ -208,6 +221,8 @@ class Phone:
         if s := self._live():
             s.notify(f"({'The result' if final else 'News'} of the work you started.)\n{answer[:3000]}", respond=True, trusted=False)
             self.ring_back = self.ring_back and not final
+            if final:
+                self._told = (s, time.time())
         elif final and self.ring_back:
             self.ring_back = False
             for _ in range(120):  # another call is going on

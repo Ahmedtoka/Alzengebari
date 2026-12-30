@@ -115,7 +115,7 @@ class Runner:
 
     async def ask(self, title: str, detail: str) -> bool:
         aloud = None
-        if self.phone and title == START_WORK and self.phone.in_work_call:
+        if self.phone and title == START_WORK and self.phone.session is not None:
             phone = self.phone
             aloud = lambda: phone.consent(detail)  # noqa: E731
         elif self.phone:

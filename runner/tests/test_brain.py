@@ -574,3 +574,50 @@ def test_a_yes_said_with_call_me_when_done_or_misheard_still_counts():
         assert _verdict(said) == "yes", said
     for said in ("مش موفق", "لأ، كلمني لما تخلص", "موافق بس استنى", "ولما تخلص كلمني", "وقف", "موافق، وقف الشغل", "مش موافق. وقف السكة"):
         assert _verdict(said) != "yes", said
+
+
+def test_a_yes_before_hanging_up_starts_the_work_after_the_call(tmp_path):
+    from types import SimpleNamespace
+
+    from alzengebari_runner.phone import GO_ON, JUST_DONE, _verdict
+
+    assert _verdict("موافق. لأ، خلص وكلمني.") == "yes" and _verdict("يلا بينا") == "yes"
+    for said in ("لأ، خلص وكلمني", "لأ. موافق لأ", "موافق. لأ، استنى"):
+        assert _verdict(said) != "yes", said
+
+    async def go(said, ago=20, during=False):
+        posts = []
+
+        async def post(t):
+            posts.append(t)
+        p = Phone(None, post, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        s = p.session = SimpleNamespace(done=asyncio.Event(), _user_speech=[], agent_speech=[], notify=lambda *a, **k: s.done.set())
+        now = __import__("time").time()
+        s.agent_speech.append((now - ago, "موافق أبدأ؟"))
+        if not during:
+            s.done.set()
+        if said:
+            s._user_speech.append((now - ago + 2, 0, said))
+        return await p.consent("شوف"), await p.consent("شغل تاني"), len(posts)
+
+    assert asyncio.run(go("موافق. لأ، خلص وكلمني.")) == (True, None, 0)  # once, for one piece of work
+    assert asyncio.run(go("لأ")) == (None, None, 0)
+    assert asyncio.run(go("")) == (None, None, 0)
+    assert asyncio.run(go("موافق", ago=100)) == (None, None, 0)  # too long ago
+    assert asyncio.run(go("استنى", during=True)) == (None, None, 1)
+
+    async def words():
+        async def execute(t):
+            await asyncio.sleep(0)
+            return "النتيجة"
+
+        async def post(t):
+            pass
+        p = Phone(None, post, execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        s = p.session = SimpleNamespace(done=asyncio.Event(), notify=lambda *a, **k: None)
+        await p.tell("النتيجة")
+        done = await p._call_back()
+        s.done.set()
+        return done, await p._call_back()
+    done, after = asyncio.run(words())
+    assert done == JUST_DONE and after.startswith("Nothing") and "already said yes" in GO_ON
