@@ -101,8 +101,11 @@
     <string name="call_hang_up">Hang up</string>
     <string name="call_mute">Mute</string>
     <string name="call_speaker">Speaker</string>
-    <string name="call_answer_ear">Phone</string>
-    <string name="call_answer_speaker">Speaker</string>
+    <string name="call_answer_ear">phone</string>
+    <string name="call_answer_speaker">speaker</string>
+    <string name="call_answer_headphone">headphone</string>
+    <!-- Two lines, under a round button: "Answer on" / "speaker" -->
+    <string name="call_answer_with">Answer on\n%1$s</string>
     <string name="call_urgent">Urgent</string>
     <string name="call_ended">Call ended</string>
     <string name="call_ended_by_agent">The assistant hung up</string>

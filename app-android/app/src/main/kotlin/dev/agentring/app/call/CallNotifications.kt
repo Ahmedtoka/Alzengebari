@@ -7,6 +7,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -15,6 +17,15 @@ import dev.agentring.app.R
 import dev.agentring.app.notify.Notifications
 import dev.agentring.app.ui.CallActivity
 import dev.agentring.app.ui.MainActivity
+
+/** Whether a headset or earbuds would take the call. */
+fun headsetConnected(context: Context): Boolean =
+    context.getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+        it.type in setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
+        )
+    }
 
 object CallNotifications {
     const val CHANNEL_CALLS = "calls"
@@ -69,9 +80,17 @@ object CallNotifications {
         val answer = PendingIntent.getActivity(
             context,
             1,
-            CallActivity.answerIntent(context, info.callId),
+            CallActivity.answerIntent(context, info.callId, speaker = true),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // The system names the green button "Answer" (on speaker); this is the other way to answer.
+        val quiet = PendingIntent.getActivity(
+            context,
+            5,
+            CallActivity.answerIntent(context, info.callId, speaker = false),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val quietLabel = context.getString(if (headsetConnected(context)) R.string.call_answer_headphone else R.string.call_answer_ear)
         val decline = receiverIntent(context, CallActionReceiver.ACTION_DECLINE, 2)
         val fullScreen = activityIntent(context, null, 3)
         val channel = if (info.urgent) CHANNEL_CALLS_URGENT else CHANNEL_CALLS
@@ -79,6 +98,7 @@ object CallNotifications {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(info.agentName)
             .setStyle(NotificationCompat.CallStyle.forIncomingCall(person(info), decline, answer))
+            .addAction(R.drawable.ic_call, quietLabel.replaceFirstChar { it.uppercase() }, quiet)
             .setCategory(NotificationCompat.CATEGORY_CALL)
         return base()
             .setContentText(info.reason.ifBlank { context.getString(R.string.call_incoming) })

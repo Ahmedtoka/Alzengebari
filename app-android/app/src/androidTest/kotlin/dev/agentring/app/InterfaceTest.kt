@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.agentring.app.call.CallInfo
+import dev.agentring.app.call.CallNotifications
 import dev.agentring.app.data.Pairing
 import dev.agentring.app.ui.AgentringTheme
 import dev.agentring.app.ui.MainScaffold
@@ -56,5 +58,15 @@ class InterfaceTest {
         check("messages.png")
         rule.onNodeWithText("Settings").performClick()
         check("settings.png")
+    }
+
+    @Test
+    fun theNotificationOffersBothWaysToAnswer() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val now = System.currentTimeMillis()
+        val n = CallNotifications.incoming(context, CallInfo("call_1", shownName("الزنجباري"), "تجربة", urgent = false, expiresAt = now + 40_000))
+        assertEquals(listOf("Phone"), n.actions.map { it.title.toString() }.filter { it == "Phone" || it == "Headphone" })
+        CallNotifications.createChannels(context)
+        context.getSystemService(android.app.NotificationManager::class.java).notify(77, n)
     }
 }

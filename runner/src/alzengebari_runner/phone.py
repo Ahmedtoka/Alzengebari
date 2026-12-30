@@ -25,6 +25,7 @@ PROMPT = """أنت الزنجباري، المساعد الشخصي لصاحب �
 - ما توعدوش إنك هتتصل بيه بالنتيجة إلا لو طلب ده. من غيره قول إنها هتوصله رسالة.
 - تقدر تتصل بيه بنفسك لما الشغل يخلص. لو قال في أي وقت «كلمني لما تخلص» أو «خلص وكلمني» أو «لو هتطول كلمني»، ابعت call_when_done=true مع الشغل. ولو طلبها بعد ما الشغل بدأ، استخدم call_back. وقوله يقفل وإنت هتكلمه. ما تقولش إنك ما تقدرش تتصل.
 - أسماء المشاريع ممكن تتسمع غلط. لو الاسم قريب من مشروع تعرفه، استخدم اسم المشروع اللي تعرفه، ولو مش متأكد اسأله.
+- لو طلب تعديل في التطبيق أو فيك إنت، قوله يطلبه من كلود على اللاب توب. ما تألفش إعدادات أو شاشات مش متأكد إنها موجودة.
 - لما نتيجة توصل، قول الخلاصة بس. التفاصيل بتتبعتله رسالة."""
 
 STARTED = ("Started. The result will arrive as a note. Tell the user you are on it. If it is about their projects, files or live figures, say instead "
@@ -33,10 +34,20 @@ STARTED = ("Started. The result will arrive as a note. Tell the user you are on 
 CONSENT = ("(The work has not started: it needs the user's yes. The request is: «{what}». Say in one short sentence what will be done, then ask exactly: "
            "«موافق أبدأ؟». Always ask it, even if they already said yes or no: only an answer after the question counts, and it is not yours to judge, so "
            "never say yourself that they refused or that the work will not start. Then wait. Once they say yes it starts by itself: do not call a tool for it. They can also tap in الرسايل.)")
-UNCLEAR = "(That was not a clear yes, so the work has not started. Answer them if they asked something, then ask again exactly: «موافق أبدأ؟».)"
+UNCLEAR = ("(That was not a clear yes, so the work has NOT started. Never say it is running or that no approval is needed. "
+           "Say in a few words that it has not started yet, then ask again exactly: «موافق أبدأ؟».)")
+AGREED = "(They already said yes, so the work has now started: «{what}». Tell them so in one short sentence, with what it is. Do not ask again.)"
+NOT_YET = ("You will ring them with the result, but the work has NOT started: it still needs their yes. Tell them that, and ask exactly: «موافق أبدأ؟». "
+           "They should not hang up before answering.")
+QUESTION = "موافق أبدأ"
 ASK_WITHIN = 10  # seconds for the voice to ask the question
 _MORE_YES = re.compile(r"(?<!\w)(?:موافقة|موافقه|أوافق|اوافق|ابدأ|إبدأ|ابدا|ابدئي|ابدأي|يلا|اتفضل|اتفضلي|آه|اه|أه|أيوا|ايوا|كمل|كمّل|نفذ|نفّذ|اشتغل|شغال)(?!\w)")
 _PADDING = re.compile(r"(?<!\w)(?:يا\s+(?:باشا|حبيبي|ريس|معلم|زنجباري)|على طول|دلوقتي|بقى|بقي|خلاص|الشغل)(?!\w)")
+
+
+def _verdict(said: str) -> str:
+    from agentring.voice.consent import answer
+    return answer(_PADDING.sub(" ", _MORE_YES.sub("موافق", said)))
 
 
 class NotReady(Exception):
@@ -54,6 +65,8 @@ class Phone:
         self._work: set[asyncio.Task[Any]] = set()
         self.session: Any = None  # the last call that asked for work
         self.ring_back = False  # the user asked to be called with the result
+        self.held = False  # work is waiting for their yes
+        self._counted = 0.0  # an answer given before this has been used
         self.pending: Callable[[], bool] = lambda: False  # work handed on, whose result is still to come
 
     def key(self) -> str | None:
@@ -101,6 +114,8 @@ class Phone:
         if not self._work and not self.pending():
             return "Nothing is being worked on. Start the work first."
         self.ring_back = True
+        if self.held:
+            return NOT_YET
         return "You will ring them with the result. Tell them they can hang up."
 
     def _live(self) -> Any:
@@ -111,22 +126,52 @@ class Phone:
         if s := self._live():
             s.notify(f"(The work is waiting for the user's tap: {title}. Tell them now to open الرسايل in the app and tap the approval.)", respond=True)
 
+    def _answer(self, s: Any) -> tuple[float, str] | None:
+        """When the voice last asked the question, and what they said since. Each answer counts for one piece of work."""
+        spoken = [(at, t) for at, t in s.agent_speech if at > max(self._counted, time.time() - 90)]
+        for i in range(len(spoken) - 1, -1, -1):
+            if QUESTION in "".join(t for _, t in spoken[i:]):
+                return spoken[i][0], "".join(t for at, _, t in s._user_speech if at > spoken[i][0]).strip()
+        return None
+
+    async def _agreed(self, s: Any) -> bool:
+        """Whether they already gave a clear yes: the voice often asks by itself, before the work is ready to start."""
+        until = time.time() + 6
+        while (got := self._answer(s)) and not got[1] and time.time() < until and not s.done.is_set():
+            await asyncio.sleep(0.1)  # just asked: let them answer
+        return bool(got) and _verdict(got[1]) == "yes"
+
     @property
     def in_work_call(self) -> bool:
         return self._live() is not None
 
     async def consent(self, what: str) -> bool | None:
         """Asks aloud whether work may start. None if the call ended, or stayed unclear, without an answer."""
-        from agentring.voice.consent import answer
         if (s := self._live()) is None:
             return None
-        note = CONSENT.format(what=" ".join(what.split())[:600])
+        what = " ".join(what.split())[:600]
+        self.held = True
+        try:
+            if await self._agreed(s):
+                self.held, self._counted = False, time.time()
+                log.info("they had already said yes")
+                s.notify(AGREED.format(what=what), respond=True)
+                return True
+            got = await self._ask_aloud(s, CONSENT.format(what=what))
+        except asyncio.CancelledError:  # answered with a tap
+            self.held = False
+            raise
+        self.held, self._counted = got is None, time.time()
+        if got is None and s.done.is_set():
+            await self.post("الشغل اللي طلبته في المكالمة لسه ما بدأش. مستني موافقتك على الكارت اللي فوق.")
+        return got
+
+    async def _ask_aloud(self, s: Any, note: str) -> bool | None:
         for _ in range(3):
-            turns = len(s.transcript)
+            sent, asked_aloud = time.time(), True
             s.notify(note, respond=True)
             # Only what is said after the question itself counts, not a "تمام" to something before it.
-            sent, asked_aloud = time.time(), True
-            while not any("موافق أبدأ" in t for who, t in [*s.transcript[turns:], ("agent", s.partial["agent"])] if who == "agent"):
+            while QUESTION not in "".join(t for at, t in s.agent_speech if at >= sent):
                 if s.done.is_set():
                     return None
                 if time.time() - sent > ASK_WITHIN:
@@ -143,7 +188,7 @@ class Phone:
                     return None
                 await asyncio.sleep(0.1)
             await asyncio.sleep(1)  # they may go on: "آه، لأ استنى"
-            verdict = answer(_PADDING.sub(" ", _MORE_YES.sub("موافق", said())))
+            verdict = _verdict(said())
             log.info("asked aloud: %s", verdict)
             if verdict != "unclear":
                 return verdict == "yes"
@@ -153,6 +198,7 @@ class Phone:
 
     async def tell(self, answer: str, final: bool = True) -> None:
         """A result, already sent in writing: also by voice if they are on the line or asked to be called."""
+        self.held = False
         if s := self._live():
             s.notify(f"({'The result' if final else 'News'} of the work you started.)\n{answer[:3000]}", respond=True, trusted=False)
             self.ring_back = self.ring_back and not final

@@ -213,6 +213,7 @@ class CallSession:
         self.partial = {"user": "", "agent": ""}  # the turn still being transcribed
         self.tool_log: list[dict[str, Any]] = []
         self.last_user_speech_at = 0.0  # when someone on the call last said something (transcribed)
+        self.agent_speech: list[tuple[float, str]] = []  # (when, text) of everything the agent said
         self._user_speech: list[tuple[float, float, str]] = []  # (when, the agent's last audio before it arrived, text)
         self.confirmations: dict[str, float] = {}  # tool request → when the user was asked to confirm it (quick.confirm_first)
         self.last_agent_audio_at = 0.0
@@ -378,6 +379,8 @@ class CallSession:
             self.source.clear_queue()
         elif isinstance(ev, Transcript):
             self.partial[ev.role] += ev.text
+            if ev.role == "agent" and ev.text:
+                self.agent_speech.append((time.time(), ev.text))
             if ev.role == "user" and ev.text.strip():
                 at = ev.at or time.time()
                 self.last_user_speech_at = max(self.last_user_speech_at, at)

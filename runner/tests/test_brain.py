@@ -479,6 +479,29 @@ def test_reports_are_fixed_commands(tmp_path):
     assert not reports.load({})
 
 
+def test_a_yes_to_the_question_counts_once_even_before_the_work_is_handed_over(tmp_path):
+    from types import SimpleNamespace
+
+    from alzengebari_runner.phone import _verdict
+
+    async def go():
+        p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        s = p.session = SimpleNamespace(done=asyncio.Event(), _user_speech=[], agent_speech=[], notes=[], partial={}, transcript=[])
+        s.notify = lambda text, **k: s.notes.append(text)
+        now = __import__("time").time()
+        s._user_speech.append((now - 9, 0, "موافق"))
+        s.agent_speech += [(now - 8, "قصدك الفروع؟ موافق "), (now - 7.9, "أبدأ أدور؟")]
+        before = _verdict(p._answer(s)[1]) == "yes"  # only an answer after the question counts
+        s._user_speech.append((now - 5, 0, "موافق."))
+        started = await p.consent("شوف الفروع")
+        p.held = True
+        p._work.add(object())
+        return before, started, "now started" in s.notes[0], p._answer(s), await p._call_back()
+    before, started, told, again, back = asyncio.run(go())
+    assert not before and started and told and not again
+    assert "NOT started" in back  # never "it is running" while it waits
+
+
 def test_the_question_is_asked_again_when_the_voice_skips_it(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from alzengebari_runner import phone
@@ -486,15 +509,15 @@ def test_the_question_is_asked_again_when_the_voice_skips_it(tmp_path, monkeypat
 
     async def go():
         p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
-        s = p.session = SimpleNamespace(done=asyncio.Event(), transcript=[], partial={"agent": "", "user": ""}, _user_speech=[], notes=[])
+        s = p.session = SimpleNamespace(done=asyncio.Event(), transcript=[], partial={"agent": "", "user": ""}, _user_speech=[], agent_speech=[], notes=[])
 
         def notify(text, **k):
             s.notes.append(text)
             if len(s.notes) == 1:  # they spoke before the question, and the voice took it for a no
                 s._user_speech.append((__import__("time").time(), 0, "ماني موافق"))
-                s.transcript.append(("agent", "تمام، مش هبدأ."))
+                s.agent_speech.append((__import__("time").time(), "تمام، مش هبدأ."))
             else:
-                s.transcript.append(("agent", "موافق أبدأ؟"))
+                s.agent_speech.append((__import__("time").time(), "موافق أبدأ؟"))
                 asyncio.get_running_loop().call_later(0.2, lambda: s._user_speech.append((__import__("time").time(), 0, "موافق")))
         s.notify = notify
         return await asyncio.wait_for(p.consent("شوف الملفات"), 5), len(s.notes)
@@ -511,7 +534,7 @@ def test_a_yes_said_in_a_call_starts_laptop_work(tmp_path):
         post = relay.post_message
         relay.post_message = lambda text, reply_to=None: (links.append((text, reply_to)), post(text))[1]
         p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
-        s = p.session = SimpleNamespace(done=asyncio.Event(), transcript=[], partial={"agent": "", "user": ""}, _user_speech=[], notes=[])
+        s = p.session = SimpleNamespace(done=asyncio.Event(), transcript=[], partial={"agent": "", "user": ""}, _user_speech=[], agent_speech=[], notes=[])
         s._user_speech.append((__import__("time").time(), 0, "موافق"))  # said before the question: does not count
 
         def notify(text, **k):
@@ -519,7 +542,7 @@ def test_a_yes_said_in_a_call_starts_laptop_work(tmp_path):
 
             async def talk():
                 await asyncio.sleep(0.05)
-                s.transcript.append(("agent", "هشوف الملفات. موافق أبدأ؟"))
+                s.agent_speech.append((__import__("time").time(), "هشوف الملفات. موافق أبدأ؟"))
                 await asyncio.sleep(0.25)
                 if replies:
                     s._user_speech.append((__import__("time").time(), 0, replies.pop(0)))
@@ -541,5 +564,5 @@ def test_a_yes_said_in_a_call_starts_laptop_work(tmp_path):
     assert yes[0] is True and yes[1][1][0].startswith("✅ موافق") and yes[1][1][1]  # tied to its card, so the app closes it
     assert warm[0] is True and no[0] is False and no[1][1][0].startswith("❌ لأ")
     assert twice[0] is True and "again" in twice[2][1]
-    assert gone[0] is None and len(gone[1]) == 1  # they hung up: the card still waits
+    assert gone[0] is None and len(gone[1]) == 2 and "لسه ما بدأش" in gone[1][1][0]  # they hung up: the card still waits, and they are told
     assert tap[0] is None and "tap" in tap[2][0]  # a risky step is never approved by voice

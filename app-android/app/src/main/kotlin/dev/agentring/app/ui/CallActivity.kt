@@ -44,6 +44,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import dev.agentring.app.call.headsetConnected
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -151,7 +153,7 @@ class CallActivity : ComponentActivity() {
 
     private fun handle(intent: Intent?) {
         when (intent?.action) {
-            ACTION_ANSWER -> intent.getStringExtra(EXTRA_CALL_ID)?.let { answer(it) }
+            ACTION_ANSWER -> intent.getStringExtra(EXTRA_CALL_ID)?.let { answer(it, intent.getBooleanExtra(EXTRA_SPEAKER, true)) }
             ACTION_JOIN -> infoFrom(intent)?.let { info -> afterUnlock { withMic { Graph.calls.join(info) } } }
         }
     }
@@ -228,6 +230,7 @@ class CallActivity : ComponentActivity() {
         const val ACTION_ANSWER = "dev.agentring.app.call.ANSWER"
         const val ACTION_JOIN = "dev.agentring.app.call.JOIN"
         private const val EXTRA_CALL_ID = "call_id"
+        private const val EXTRA_SPEAKER = "speaker"
         private const val EXTRA_AGENT_NAME = "agent_name"
         private const val EXTRA_REASON = "reason"
         private const val EXTRA_URGENT = "urgent"
@@ -238,10 +241,11 @@ class CallActivity : ComponentActivity() {
             Intent(context, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         /** Opens the call screen and answers [callId], if that is the call ringing by then. */
-        fun answerIntent(context: Context, callId: String): Intent =
+        fun answerIntent(context: Context, callId: String, speaker: Boolean = true): Intent =
             Intent(context, CallActivity::class.java)
                 .setAction(ACTION_ANSWER)
                 .putExtra(EXTRA_CALL_ID, callId)
+                .putExtra(EXTRA_SPEAKER, speaker)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         /** Opens the call screen and joins [info]'s call ("join the call"). */
@@ -321,10 +325,13 @@ fun CallScreen(
             }
             Spacer(Modifier.height(20.dp))
             when (state) {
-                is CallUi.Incoming -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                is CallUi.Incoming -> {
+                    val quiet = stringResource(if (headsetConnected(LocalContext.current)) R.string.call_answer_headphone else R.string.call_answer_ear)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     RoundButton(R.drawable.ic_call_end, stringResource(R.string.call_decline), Red, onDecline, "call_decline")
-                    RoundButton(R.drawable.ic_call, stringResource(R.string.call_answer_ear), Green, { onAnswer(false) }, "call_answer")
-                    RoundButton(R.drawable.ic_volume_up, stringResource(R.string.call_answer_speaker), Green, { onAnswer(true) }, "call_answer_speaker")
+                    RoundButton(R.drawable.ic_call, stringResource(R.string.call_answer_with, quiet), Green, { onAnswer(false) }, "call_answer")
+                    RoundButton(R.drawable.ic_volume_up, stringResource(R.string.call_answer_with, stringResource(R.string.call_answer_speaker)), Green, { onAnswer(true) }, "call_answer_speaker")
+                    }
                 }
                 is CallUi.Outgoing, is CallUi.Connecting, is CallUi.Active -> {
                     val active = state as? CallUi.Active
@@ -388,7 +395,7 @@ private fun RoundButton(icon: Int, label: String, color: Color, onClick: () -> U
             Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(34.dp))
         }
         Spacer(Modifier.height(8.dp))
-        Text(label, fontSize = 14.sp)
+        Text(label, fontSize = 14.sp, textAlign = TextAlign.Center)
     }
 }
 
