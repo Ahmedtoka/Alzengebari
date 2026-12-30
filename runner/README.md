@@ -60,3 +60,7 @@ its own folders and rules. Work sent while it is off starts when it is back, and
 Only one assistant may run at a time.
 
 Tests: `uv run pytest`
+
+## Going on from the last chat
+
+On the laptop, `last_chat` reads the end of the newest Claude Code chat for an allowed folder: its summary and last messages, never tool output. It starts nothing in that chat and changes nothing in it. A chat active in the last ten minutes comes with a warning not to edit the project.

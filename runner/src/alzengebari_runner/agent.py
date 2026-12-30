@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -13,6 +14,7 @@ from claude_agent_sdk import (ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, 
                               PermissionResultDeny, ResultMessage, create_sdk_mcp_server, tool)
 
 from . import mind
+from .chats import last_chat
 from .journal import Journal
 from .policy import Policy, deny_rules
 
@@ -43,7 +45,10 @@ asking, and only when the user themself says them. When they ask about something
 What you know about the user:
 {facts}"""
 LAPTOP = """- The user's projects and files are on their laptop, not here. Use run_on_laptop for them, passing the whole request. \
-The laptop is {state}. Everything else you do yourself, at once."""
+The laptop is {state}. It can also read the user's last Claude chat on a project and go on from it ("آخر شات"). Everything else you do yourself, at once."""
+CHATS = """
+- The user also works on these projects in Claude Code chats on this computer. When they mention "آخر شات", the last chat, or \
+continuing where a project stopped, call last_chat with the project's folder first, then do what they ask."""
 CAN_CALL = "- When the user asks you to call or ring them, use call_me once. Otherwise answer in writing."
 CANNOT_CALL = "- You cannot make phone calls yet: the ElevenLabs key is missing. If asked to call, say so."
 
@@ -88,8 +93,14 @@ class Agent:
                 log.warning("send_file failed: %s", type(e).__name__)
                 return {"content": [{"type": "text", "text": f"Not sent: {str(e)[:200]}"}], "is_error": True}
             return {"content": [{"type": "text", "text": "Sent."}]}
+
+        @tool("last_chat", "Read where the user's last Claude Code chat on a project stopped.", {"folder": str})
+        async def chat(args: dict[str, Any]) -> dict[str, Any]:
+            p = self.policy._inside(args.get("folder"))
+            text = await asyncio.to_thread(last_chat, p) if p else "Not an allowed folder."
+            return {"content": [{"type": "text", "text": text}]}
         return create_sdk_mcp_server("phone", tools=[
-            send_file, *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop) if self.journal else [])])
+            send_file, *([] if self.journal else [chat]), *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop) if self.journal else [])])
 
     async def _hook(self, data: Any, tool_use_id: str | None, ctx: Any) -> dict[str, Any]:
         d = self.policy.decide(data["tool_name"], data["tool_input"])
@@ -108,8 +119,8 @@ class Agent:
         return {}
 
     def _memory(self) -> str:
-        if not self.journal:
-            return ""
+        if not self.journal:  # on the laptop
+            return CHATS
         lap = LAPTOP.format(state="on now" if self.laptop_on() else "off now; work for it waits until it is on") if self.laptop else ""
         return MEMORY.format(laptop=lap, facts=self.journal.about_user())
 

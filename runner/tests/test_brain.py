@@ -377,3 +377,38 @@ def test_card_closes_when_the_laptop_leaves():
             await asyncio.wait_for(t, 5)
         await until(lambda: state == ["open", "closed"])
     linked(work)
+
+
+def test_last_chat_of_a_project(tmp_path):
+    from alzengebari_runner.chats import last_chat
+    proj = tmp_path / "My_Shop"
+    d = tmp_path / "home" / "".join(c if c.isascii() and c.isalnum() else "-" for c in str(proj))
+    d.mkdir(parents=True)
+    assert "no Claude chat" in last_chat(tmp_path / "other", tmp_path / "home")
+
+    def row(kind, text, at="2026-01-02T10:00:00.000Z", **k):
+        return json.dumps({"type": kind, "timestamp": at, "message": {"content": text}, **k})
+    rows = ["{cut", row("user", "قديم"), row("user", "الملخص", isCompactSummary=True), row("user", "كمّل المخزن"),
+            row("assistant", [{"type": "tool_use", "input": {"x": "TOOL"}}, {"type": "text", "text": "خلصت sk_abcdefghijklmnop1234"}]),
+            row("user", [{"type": "tool_result", "content": "OUTPUT"}]), row("user", "meta", isMeta=True),
+            json.dumps({"type": "custom-title", "customTitle": "الفروع"})]
+    (d / "a.jsonl").write_text("\n".join(rows), encoding="utf-8")
+    t = last_chat(proj, tmp_path / "home")
+    assert all(x in t for x in ("الفروع", "الملخص", "USER: كمّل المخزن", "CLAUDE: خلصت")) and "last ten minutes" not in t
+    assert not any(x in t for x in ("قديم", "TOOL", "OUTPUT", "meta", "sk_abc"))
+    (d / "a.jsonl").write_text(row("user", "x", datetime.now().astimezone().isoformat()), encoding="utf-8")
+    assert "do not edit" in last_chat(proj, tmp_path / "home")
+    p = Policy([tmp_path])
+    assert p.decide("mcp__phone__last_chat", {"folder": str(proj)}).kind == "allow"
+    assert p.decide("mcp__phone__last_chat", {"folder": str(tmp_path.parent)}).kind == "deny"
+
+
+def test_password_notes_are_off_limits_but_code_is_not(tmp_path):
+    from alzengebari_runner.policy import SECRET_GLOBS
+    import fnmatch
+    p = Policy([tmp_path])
+    read = lambda n: p.decide("Read", {"file_path": str(tmp_path / n)}).kind
+    for n in ("EnvLive", "admin-password.txt", "api-token-PRIVATE.txt", "Users_Accounts.xlsx", "test-accounts.md", ".env.live"):
+        assert read(n) == "deny" and any(fnmatch.fnmatchcase(n, g) for g in SECRET_GLOBS), n
+    for n in ("PasswordController.php", "TokenService.ts", "Accounts.vue", "environment.php", "README.md"):
+        assert read(n) == "allow" and not any(fnmatch.fnmatchcase(n, g) for g in SECRET_GLOBS), n

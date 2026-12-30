@@ -17,12 +17,17 @@ _HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u20
 _SECRET = re.compile(
     r"^(\.env(\..*)?|.*\.(pem|key|p8|p12|pfx|jks|keystore)|id_(rsa|dsa|ecdsa|ed25519).*|\.netrc|\.npmrc|\.pypirc"
     r"|\.git-credentials|\.?credentials(\..*)?|auth\.json|google-services\.json|.*service-account.*\.json"
-    r"|.*firebase-adminsdk.*\.json|wp-config\.php|api_key)$", re.I)
+    r"|.*firebase-adminsdk.*\.json|wp-config\.php|api_key|env[._-]?(live|prod|production|local|staging)(\..*)?"
+    r"|.*(passw(or)?d|token|secret|private|credential|accounts).*\.(txt|md|csv|xlsx?|docx?|pdf|html?|json|log|ya?ml|ini|conf))$", re.I)
 SECRET_GLOBS = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*",
                 "id_ed25519*", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials*", ".credentials*",
                 "auth.json", "google-services.json", "*service-account*.json", "*firebase-adminsdk*.json",
-                "wp-config.php", "api_key"]
+                "wp-config.php", "api_key", *(f"[eE][nN][vV]{s}{n}*" for s in ("", ".", "_", "-") for n in ("[lL]ive", "LIVE", "[pP]rod")),
+                *(f"*{w}*.{e}" for w in ("[pP]assword", "PASSWORD", "[pP]asswd", "[tT]oken", "TOKEN", "[sS]ecret", "SECRET", "[pP]rivate", "PRIVATE",
+                                         "[cC]redential", "[aA]ccounts", "ACCOUNTS")
+                  for e in ("txt", "md", "csv", "xls", "xlsx", "html", "json", "log", "yml", "yaml", "ini", "conf"))]
 CALL_ME = "mcp__phone__call_me"
+LAST_CHAT = "mcp__phone__last_chat"
 _URL = re.compile(r"https?://[^\s\"'<>\\)\]}،؛]+")
 SEND_FILE = "mcp__phone__send_file"
 MAX_DETAIL = 3300  # an approval must show the whole action in one message
@@ -95,6 +100,8 @@ class Policy:
             return self._ask("يفتح صفحة على الإنترنت", str(args.get("url", "")))
         if tool == "Bash":
             return self._ask("يشغّل أمر على جهازك (الأمر يقدر يوصل لأي حاجة عليه)", str(args.get("command", "")))
+        if tool == LAST_CHAT:
+            return Decision("allow") if self._inside(args.get("folder")) else Decision("deny", detail="outside the allowed folders")
         if tool == SEND_FILE:  # to the user's own phone; same limits as reading it
             return self._file("Read", args)
         return Decision("deny", detail=f"{tool} is not allowed")
