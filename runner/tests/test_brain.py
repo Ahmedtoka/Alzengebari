@@ -670,7 +670,7 @@ def test_a_yes_before_hanging_up_starts_the_work_after_the_call(tmp_path):
         s.done.set()
         return done, await p._call_back()
     done, after = asyncio.run(words())
-    assert done == JUST_DONE and after.startswith("Nothing") and "already said yes" in GO_ON
+    assert done == JUST_DONE + "النتيجة" and after.startswith("Nothing") and "already said yes" in GO_ON
 
 
 def test_a_card_that_ran_out_of_time_sends_a_message_and_does_not_ring(tmp_path):

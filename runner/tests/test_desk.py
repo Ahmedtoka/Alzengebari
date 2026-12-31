@@ -393,3 +393,31 @@ def test_the_voice_knows_the_night_report(tmp_path):
     (tmp_path / "night").mkdir()
     (tmp_path / "night" / f"{__import__('datetime').datetime.now():%Y-%m-%d}.md").write_text("قراية الإيميلات", "utf-8")
     assert "قراية الإيميلات" in r.night() and "عملت إيه" in r.night()
+
+
+def test_hanging_up_is_not_a_cut_line(tmp_path):
+    from alzengebari_runner import phone
+    r, relay, store, say = make()
+    p = phone.Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+
+    def ended(why, call):
+        def get_call(cid):
+            if call is None:
+                raise OSError("no line")
+            return call
+        p.client = SimpleNamespace(get_call=get_call)
+        return asyncio.run(p._cut(SimpleNamespace(end_reason=why, info=SimpleNamespace(call_id="c"))))
+    assert not ended("disconnected (5)", {"state": "ended", "ended_by": "user"})
+    assert not ended("hung_up", {"state": "ended", "ended_by": "user"})
+    assert ended("hung_up", {"state": "active"}) and ended("disconnected (5)", {"state": "ended", "ended_by": "relay"})
+    assert ended("disconnected (x)", None) and not ended("end_call", None)
+
+
+def test_the_meeting_button_opens_without_a_greeting(tmp_path):
+    from alzengebari_runner import phone
+    r, relay, store, say = make()
+    (tmp_path / "k").write_text("key")
+    p = phone.Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+    first = p._voice_agent(phone.MEET_NOW).prompts.incoming.format(names="x", reason="meeting")
+    assert "بسجّل" in first and "greet them" not in first
+    assert "greet them" in p._voice_agent().prompts.incoming
