@@ -12,7 +12,7 @@ from typing import Any
 
 from agentring.relay_client import RelayClient, RelayError
 
-from . import files, meeting
+from . import files, meeting, spare
 
 log = logging.getLogger("alzengebari.phone")
 
@@ -86,10 +86,11 @@ WRITE_AGAIN_S = (5, 45, 0)  # the whole recording is tried three times
 
 class Phone:
     def __init__(self, client: RelayClient, post: Callable[[str], Awaitable[str]], execute: Callable[[str], Awaitable[str]],
-                 *, key_file: Path, state_file: Path, voice: str | None = None,
+                 *, key_file: Path, state_file: Path, voice: str | None = None, spare_file: Path | None = None, spare_voice: str = "Charon",
                  about: Callable[[], str] = lambda: "", note: Callable[[str, str, str], Any] = lambda *a: None):
         self.client, self.post, self.execute = client, post, execute
         self.key_file, self.state_file, self.voice = key_file, state_file, voice
+        self.spare_file, self.spare_voice = spare_file, spare_voice
         self.about, self.note = about, note
         self.busy = False
         self._work: set[asyncio.Task[Any]] = set()
@@ -108,21 +109,54 @@ class Phone:
 
     def key(self) -> str | None:
         """Read for each call, so the user can add or change it without a restart."""
+        return self._read(self.key_file)
+
+    def spare_key(self) -> str | None:
+        """Gemini's, for when ElevenLabs cannot be used."""
+        return self._read(self.spare_file) if self.spare_file else None
+
+    @staticmethod
+    def _read(p: Path) -> str | None:
         try:
-            return self.key_file.read_text(encoding="utf-8-sig").strip() or None
+            return p.read_text(encoding="utf-8-sig").strip() or None
         except OSError:
             return None
 
     @property
     def ready(self) -> bool:
-        return self.key() is not None
+        return bool(self.key() or self.spare_key())
+
+    def _engine(self, key: str | None, other: str | None) -> Any:
+        from agentring.voice.elevenlabs import ElevenLabs
+        from agentring.voice.gemini import GeminiLive
+        first = ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice) if key else None
+        second = GeminiLive(other, model=spare.LIVE_MODEL, voice=self.spare_voice) if other else None
+        if first and second:
+            return spare.Either(first, second, lambda: self.note("call", "المكالمة اتحولت لصوت جيميناي", ""))
+        return first or second
+
+    def _hear(self, first: Callable[[str], str], second: Callable[[str], str]) -> str:
+        key, other = self.key(), self.spare_key()
+        if key or not other:
+            try:
+                return first(key or "")
+            except Exception as e:
+                if not other:
+                    raise
+                log.warning("ElevenLabs could not write it out, so Gemini does: %s", e)
+        return second(other)
+
+    def hear(self, name: str, data: bytes) -> str:
+        return self._hear(lambda k: files.transcribe(k, name, data), lambda k: spare.write_out(k, files.safe_name(name), data))
+
+    def hear_talk(self, path: Path) -> str:
+        return self._hear(lambda k: files.transcribe_talk(k, path), lambda k: spare.write_out_talk(k, path))
 
     def _voice_agent(self, more: str = "") -> Any:
-        from agentring.voice.elevenlabs import ElevenLabs
         from agentring.voice.session import Prompts, VoiceAgent
         from agentring.voice.tools import Tool
-        key = self.key()
-        if not key:
+        key, other = self.key(), self.spare_key()
+        if not key and not other:
             raise NotReady
         task = Tool("run_task", "Give a piece of work to Claude on the user's computer. It starts at once and the result "
                     "arrives later as a note.", self._run_task, {"type": "object", "required": ["request", "call_when_done"], "properties": {
@@ -133,7 +167,7 @@ class Phone:
         meet = Tool("start_meeting", "The user is starting a meeting now: from here the call only records, silently, until they say the meeting is over.",
                     self._start_meeting, {"type": "object", "properties": {}})
         extra = [meet] if self.meetings else []
-        return VoiceAgent(lambda: ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice), PROMPT + self.about() + more, [task, back, *extra],
+        return VoiceAgent(lambda: self._engine(key, other), PROMPT + self.about() + more, [task, back, *extra],
                           prompts=Prompts(incoming=MEET_FIRST) if more == MEET_NOW else None)
 
     async def _run_task(self, request: str, call_when_done: bool = False) -> str:
@@ -197,7 +231,7 @@ class Phone:
                     await asyncio.sleep(0.2)
                     continue
                 try:
-                    said = await asyncio.to_thread(files.transcribe, self.key() or "", "piece.wav", meeting.wav(piece))
+                    said = await asyncio.to_thread(self.hear, "piece.wav", meeting.wav(piece))
                 except Exception as e:
                     log.warning("a piece could not be written out: %s", type(e).__name__)
                     continue
@@ -236,7 +270,7 @@ class Phone:
         text, whole = "\n".join(heard), False
         for wait in WRITE_AGAIN_S:
             try:
-                text, whole = await asyncio.to_thread(files.transcribe_talk, self.key() or "", sound), True
+                text, whole = await asyncio.to_thread(self.hear_talk, sound), True
                 break
             except Exception as e:
                 log.warning("the meeting could not be written out whole: %s", e)

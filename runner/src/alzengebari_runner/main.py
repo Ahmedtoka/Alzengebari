@@ -572,11 +572,10 @@ class Runner:
                 except ValueError as e:
                     parts.append(f"(This sheet could not be opened: {e}. Tell the user.)")
             if p.suffix.lower() in files.AUDIO:
-                key = self.phone.key() if self.phone else None
                 try:
-                    if not key:
-                        raise RuntimeError("no ElevenLabs key")
-                    parts.append("What is said in it: " + await asyncio.to_thread(files.transcribe, key, name, data))
+                    if not self.phone or not self.phone.ready:
+                        raise RuntimeError("no key for it")
+                    parts.append("What is said in it: " + await asyncio.to_thread(self.phone.hear, name, data))
                 except Exception as e:
                     log.warning("could not transcribe: %s", e)
                     parts.append("(This voice recording could not be written out. Tell the user.)")
@@ -682,7 +681,8 @@ async def serve(cfg: dict[str, Any]) -> None:
         def about() -> str:
             return (f"\n- دلوقتي {datetime.now():%A %Y-%m-%d %H:%M}.\nاللي تعرفه عن صاحب المكالمة:\n{journal.about_user()}{r.night()}")
         r.phone = Phone(client, r.reply, spoken, about=about, note=journal.add, voice=cfg.get("elevenlabs_voice_id"), state_file=HOME / "elevenlabs.json",
-                        key_file=Path(cfg.get("elevenlabs_key_file") or HOME / "elevenlabs.txt"))
+                        key_file=Path(cfg.get("elevenlabs_key_file") or HOME / "elevenlabs.txt"),
+                        spare_file=Path(cfg.get("gemini_key_file") or HOME / "gemini.txt"), spare_voice=cfg.get("gemini_voice") or "Charon")
         r.meetings = r.phone.meetings = Path(cfg["folders"][0]) / "Meetings"
         r.phone.on_meeting = r.meeting
         r.know_dir = Path(cfg["folders"][0]) / "Know"
@@ -698,7 +698,7 @@ async def serve(cfg: dict[str, Any]) -> None:
             w.add("مساحة السيرفر", watch.disk(HOME))
             if cfg.get("panel_url"):
                 w.add("الداش بورد", watch.page(cfg["panel_url"], "الداش بورد"), 600)
-            w.add("الصوت", watch.voice(r.phone.key))
+            w.add("الصوت", watch.voice(r.phone.key, r.phone.spare_key))
             extra.append(w.stay())
         r.phone.pending = lambda: bool(r.laptop_jobs or journal.tasks())
         policy = Policy([Path(f) for f in cfg["folders"]], [t for t in TOOLS if t != "Bash"] if server else TOOLS)

@@ -78,7 +78,7 @@ def page(url: str, what: str) -> Check:
     return check
 
 
-def voice(key: Callable[[], str | None]) -> Check:
+def voice(key: Callable[[], str | None], spare: Callable[[], str | None] = lambda: None) -> Check:
     """The ElevenLabs credit, looked at once an hour. A key that may not see it is not a trouble."""
     last = [0.0, ""]
 
@@ -90,6 +90,6 @@ def voice(key: Callable[[], str | None]) -> Check:
             r = await http.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": k})
         if r.status_code == 200:
             used, limit = r.json().get("character_count", 0), r.json().get("character_limit", 0)
-            last[1] = f"رصيد ElevenLabs قرب يخلص (اتصرف {used * 100 // limit}%)، والمكالمات هتقف لما يخلص" if limit and used > limit * 0.9 else ""
+            last[1] = f"رصيد ElevenLabs قرب يخلص (اتصرف {used * 100 // limit}%)، {'ولما يخلص المكالمات هتكمل بصوت جيميناي' if spare() else 'والمكالمات هتقف لما يخلص'}" if limit and used > limit * 0.9 else ""
         return str(last[1])
     return check
