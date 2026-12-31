@@ -121,7 +121,7 @@ def make(fn=None):
         return f"done {t}"
     relay, store = Relay(), Store(":memory:")
     r = Runner(relay, store)
-    r.agent = FakeAgent(fn or echo)
+    r.agent, r._heard = FakeAgent(fn or echo), time.time()  # they are awake, whatever the hour the tests run at
     n = 0
 
     def say(text, reply_to=None):

@@ -243,6 +243,7 @@ def test_night_results_wait_for_the_morning(monkeypatch):
 
     async def go():
         r, relay, store, say = make()
+        r._heard = 0
         await r._give("خلصت")
         await r._held()
         assert relay.sent == []

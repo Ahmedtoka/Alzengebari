@@ -1,7 +1,10 @@
 """The line between the assistant on the server and the user's laptop.
 
 The laptop dials out over TLS with its own token. The server hands it work; the laptop runs it
-with its own Claude, its own folders and its own rules, and asks for approvals through the server."""
+with its own Claude, its own folders and its own rules, and asks for approvals through the server.
+
+A dropped line does not end the work. The laptop goes on, asks again for an approval the drop cut short, and
+keeps each answer until the server says it has it. After every reconnection both ends compare what is open."""
 
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -25,6 +29,8 @@ from . import files
 
 log = logging.getLogger("alzengebari.link")
 MAX_FRAME = 40 * 1024 * 1024
+GRACE_S = 30 * 60  # how long work outlives a dropped line
+RETRY_S = 15.0  # the longest wait between tries to reconnect
 
 
 class Offline(Exception):
@@ -49,6 +55,10 @@ class LaptopLine:
         self.ws: ServerConnection | None = None
         self.folders: list[str] = []
         self._waiting: dict[str, asyncio.Future[str]] = {}
+        self._sent: dict[str, tuple[str, str]] = {}  # each open request, with the run of the laptop's program it was sent to
+        self._boot = ""
+        self._gone: asyncio.TimerHandle | None = None
+        self._closing: set[asyncio.Task[Any]] = set()
 
     @property
     def online(self) -> bool:
@@ -65,9 +75,6 @@ class LaptopLine:
             await s.serve_forever()
 
     async def _serve(self, ws: ServerConnection) -> None:
-        if self.ws:  # the newest connection is the live one: the old may be a dead socket
-            await self.ws.close()
-        self.ws = ws
         replies: set[asyncio.Task[Any]] = set()
         try:
             async for raw in ws:
@@ -75,11 +82,19 @@ class LaptopLine:
                 t = m.get("type")
                 if t == "hello":
                     self.folders = [str(f)[:200] for f in m.get("folders", [])][:50]
+                    old, self.ws = self.ws, ws  # the newest connection is the live one: the old may be a dead socket
+                    if old and old is not ws:
+                        c = asyncio.create_task(old.close())
+                        self._closing.add(c)
+                        c.add_done_callback(self._closing.discard)
+                    await self._compare(ws, str(m.get("boot", "")), {str(j) for j in m.get("jobs", [])})
                     self.changed(True)
-                elif t == "done" and (f := self._waiting.get(m.get("id"))) and not f.done():
-                    if m.get("outside"):
-                        self.host.read_outside()
-                    f.set_result(str(m["answer"]))
+                elif t == "done":
+                    if (f := self._waiting.get(m.get("id"))) and not f.done():
+                        if m.get("outside"):
+                            self.host.read_outside()
+                        f.set_result(str(m["answer"]))
+                    await ws.send(json.dumps({"type": "got", "id": m.get("id")}))
                 elif t == "note":
                     self.host.note(str(m["kind"])[:20], str(m["title"]), str(m.get("detail", "")))
                 elif t == "say" and hasattr(self.host, "said"):
@@ -95,10 +110,33 @@ class LaptopLine:
                 task.cancel()
             if self.ws is ws:
                 self.ws = None
-                for f in self._waiting.values():
-                    if not f.done():
-                        f.set_exception(Offline())
+                if self._gone:
+                    self._gone.cancel()
+                self._gone = asyncio.get_running_loop().call_later(GRACE_S, self._give_up)
                 self.changed(False)
+
+    def _give_up(self) -> None:
+        if not self.ws:
+            for f in self._waiting.values():
+                if not f.done():
+                    f.set_exception(Offline())
+
+    async def _compare(self, ws: ServerConnection, boot: str, jobs: set[str]) -> None:
+        """After a reconnection: what the laptop has, against what is still waited for here."""
+        if self._gone:
+            self._gone.cancel()
+            self._gone = None
+        self._boot = boot
+        for rid, f in list(self._waiting.items()):
+            if rid in jobs or f.done() or rid not in self._sent:
+                continue
+            to, raw = self._sent[rid]
+            if boot and to == boot:  # the same program never got it: the line fell as it was sent
+                await ws.send(raw)
+            else:  # it was started again since, and the work ended with it: never run it twice
+                f.set_exception(Offline())
+        for rid in jobs - {r for r, f in self._waiting.items() if not f.done()}:
+            await ws.send(json.dumps({"type": "stop", "id": rid}))  # stopped, or given up on, while the line was down
 
     async def _reply(self, ws: ServerConnection, m: dict[str, Any]) -> None:
         try:
@@ -130,24 +168,26 @@ class LaptopLine:
             await self.ws.send(json.dumps({"type": "backup", "name": name, "data": base64.b64encode(data).decode()}))
 
     async def run(self, text: str, sent: list[tuple[str, bytes]] | None = None) -> str:
-        """Runs a request on the laptop. Raises Offline when it is away or leaves midway."""
+        """Runs a request on the laptop. Raises Offline when it is away, or leaves midway and is not back in time."""
         if not self.ws:
             raise Offline
-        ws, rid = self.ws, uuid.uuid4().hex
+        rid = uuid.uuid4().hex
+        raw = json.dumps({"type": "run", "id": rid, "text": text, "files": [
+            {"name": n, "data": base64.b64encode(d).decode()} for n, d in sent or []]})
         fut = self._waiting[rid] = asyncio.get_running_loop().create_future()
+        self._sent[rid] = (self._boot, raw)
         try:
-            try:
-                await ws.send(json.dumps({"type": "run", "id": rid, "text": text, "files": [
-                    {"name": n, "data": base64.b64encode(d).decode()} for n, d in sent or []]}))
-                return await fut
-            except asyncio.CancelledError:
+            with contextlib.suppress(ConnectionClosed, OSError):  # sent again once the line is back
+                await self.ws.send(raw)
+            return await fut
+        except asyncio.CancelledError:
+            if self.ws:  # otherwise the laptop is told when it is back
                 with contextlib.suppress(ConnectionClosed, OSError):
-                    await ws.send(json.dumps({"type": "stop", "id": rid}))
-                raise
-        except (OSError, ConnectionClosed) as e:
-            raise Offline from e
+                    await self.ws.send(json.dumps({"type": "stop", "id": rid}))
+            raise
         finally:
             self._waiting.pop(rid, None)
+            self._sent.pop(rid, None)
 
 
 class Laptop:
@@ -164,19 +204,29 @@ class Laptop:
         self._waiting: dict[str, asyncio.Future[bool]] = {}
         self._jobs: dict[str, asyncio.Task[Any]] = {}
         self.expired = False  # the last approval asked for ran out of time
+        self.boot = uuid.uuid4().hex  # this run of the program
+        self._seen: set[str] = set()  # a request sent twice is run once
+        self._outbox: dict[str, str] = {}  # answers the server has not said it has
+        self._up = asyncio.Event()
+        self._gone: asyncio.TimerHandle | None = None
 
     async def _call(self, m: dict[str, Any]) -> bool:
-        if not self.ws:
-            return False
-        rid = uuid.uuid4().hex
-        fut = self._waiting[rid] = asyncio.get_running_loop().create_future()
-        try:
-            await self.ws.send(json.dumps({**m, "id": rid}))
-            return await fut
-        except (OSError, ConnectionClosed):
-            return False
-        finally:
-            self._waiting.pop(rid, None)
+        """Asked again after a dropped line: a yes counts only once its answer has arrived."""
+        until = time.monotonic() + GRACE_S
+        while True:
+            try:
+                await asyncio.wait_for(self._up.wait(), max(0.0, until - time.monotonic()))
+            except asyncio.TimeoutError:
+                return False
+            rid = uuid.uuid4().hex
+            fut = self._waiting[rid] = asyncio.get_running_loop().create_future()
+            try:
+                await self.ws.send(json.dumps({**m, "id": rid}))
+                return await fut
+            except (OSError, ConnectionClosed, AttributeError):  # AttributeError: it fell just now
+                await asyncio.sleep(0.2)
+            finally:
+                self._waiting.pop(rid, None)
 
     async def ask(self, title: str, detail: str) -> bool:
         return await self._call({"type": "ask", "title": title, "detail": detail})
@@ -211,7 +261,7 @@ class Laptop:
             t = asyncio.ensure_future(self.ws.send(json.dumps({"type": "note", "kind": kind, "title": title, "detail": detail})))
             t.add_done_callback(lambda t: t.cancelled() or t.exception())
 
-    async def _run(self, ws: Any, rid: str, text: str, sent: list[dict[str, str]]) -> None:
+    async def _run(self, rid: str, text: str, sent: list[dict[str, str]]) -> None:
         try:
             if sent and self.inbox:
                 paths = [str(await asyncio.to_thread(files.save, self.inbox, str(f["name"]), base64.b64decode(f["data"]))) for f in sent]
@@ -220,10 +270,16 @@ class Laptop:
         except Exception as e:
             log.exception("work failed")
             answer = f"حصلت مشكلة على اللاب توب وما كملتش ({type(e).__name__})."
+        self._outbox[rid] = json.dumps({"type": "done", "id": rid, "answer": answer, "outside": self.outside()})
         try:
-            await ws.send(json.dumps({"type": "done", "id": rid, "answer": answer, "outside": self.outside()}))
-        except Exception:
-            log.warning("the answer could not be sent")
+            if self.ws:
+                await self.ws.send(self._outbox[rid])
+        except (OSError, ConnectionClosed):
+            log.warning("the answer waits for the line")
+
+    def _drop_jobs(self) -> None:
+        for t in list(self._jobs.values()):
+            t.cancel()
 
     def _backup(self, name: str, data: bytes) -> None:
         assert self.backups
@@ -248,33 +304,50 @@ class Laptop:
         while True:
             try:
                 async with connect(self.url, additional_headers={"Authorization": f"Bearer {self.token}"}, max_size=MAX_FRAME) as ws:
-                    self.ws, wait = ws, 2.0
+                    wait = 2.0
                     log.info("connected to the assistant")
-                    await ws.send(json.dumps({"type": "hello", "folders": self.folders}))
+                    if self._gone:
+                        self._gone.cancel()
+                        self._gone = None
+                    await ws.send(json.dumps({"type": "hello", "folders": self.folders, "boot": self.boot, "jobs": [*self._jobs, *self._outbox]}))
+                    for raw in list(self._outbox.values()):
+                        await ws.send(raw)
+                    self.ws = ws
+                    self._up.set()
                     async for raw in ws:
                         m = json.loads(raw)
                         if m["type"] == "run":
-                            t = self._jobs[m["id"]] = asyncio.create_task(self._run(ws, m["id"], str(m["text"]), m.get("files") or []))
-                            t.add_done_callback(lambda _, i=m["id"]: self._jobs.pop(i, None))
+                            if m["id"] not in self._seen:
+                                self._seen.add(m["id"])
+                                t = self._jobs[m["id"]] = asyncio.create_task(self._run(m["id"], str(m["text"]), m.get("files") or []))
+                                t.add_done_callback(lambda _, i=m["id"]: self._jobs.pop(i, None))
+                        elif m["type"] == "got":
+                            self._outbox.pop(m["id"], None)
                         elif m["type"] == "chat" and self.keep_chat:
                             c = asyncio.create_task(self._chat(str(m["name"]), base64.b64decode(m["data"])))
                             self._chats.add(c)
                             c.add_done_callback(self._chats.discard)
                         elif m["type"] == "backup" and self.backups:
                             await asyncio.to_thread(self._backup, str(m["name"]), base64.b64decode(m["data"]))
-                        elif m["type"] == "stop" and m["id"] in self._jobs:
-                            self._jobs[m["id"]].cancel()
+                        elif m["type"] == "stop":
+                            self._outbox.pop(m["id"], None)
+                            if m["id"] in self._jobs:
+                                self._jobs[m["id"]].cancel()
                         elif m["type"] == "answer" and (f := self._waiting.get(m["id"])) and not f.done():
                             self.expired = m.get("expired") is True
                             f.set_result(m["ok"] is True)
+            except asyncio.CancelledError:  # the program is ending
+                self._drop_jobs()
+                raise
             except Exception as e:
                 log.warning("no line to the assistant: %s", type(e).__name__)
             finally:
                 self.ws = None
-                for f in self._waiting.values():  # nobody can approve any more
+                self._up.clear()
+                for f in self._waiting.values():  # asked again once the line is back
                     if not f.done():
-                        f.set_result(False)
-                for t in list(self._jobs.values()):
-                    t.cancel()
+                        f.set_exception(ConnectionResetError())
+                if self._jobs and not self._gone:  # the server gives up at about the same time
+                    self._gone = asyncio.get_running_loop().call_later(GRACE_S, self._drop_jobs)
             await asyncio.sleep(wait)
-            wait = min(wait * 2, 60)
+            wait = min(wait * 2, RETRY_S)

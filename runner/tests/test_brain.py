@@ -122,7 +122,9 @@ def test_laptop_work_with_approval_and_file(tmp_path):
     linked(work)
 
 
-def test_laptop_leaving_or_stopped(tmp_path):
+def test_laptop_leaving_or_stopped(tmp_path, monkeypatch):
+    monkeypatch.setattr("alzengebari_runner.link.GRACE_S", 0.2)
+
     async def work(line, lap, h, c):
         state = []
 
@@ -147,6 +149,85 @@ def test_laptop_leaving_or_stopped(tmp_path):
             await line.run("c")
         assert not await lap.ask("x", "y")
     linked(work)
+
+
+def test_work_outlives_a_dropped_line():
+    async def work(line, lap, h, c):
+        gate, runs, stopped = asyncio.Event(), [], []
+
+        async def execute(text):
+            runs.append(text)
+            try:
+                if text == "ask":
+                    return f"ok {await lap.ask('امر', 'ls')}"
+                await gate.wait()
+                return "done " + text
+            except asyncio.CancelledError:
+                stopped.append(text)
+                raise
+        lap.execute = execute
+
+        async def drop():
+            old = line.ws
+            old.transport.abort()
+            await until(lambda: line.ws is not old and line.online and lap.ws)
+
+        # it ends after the line is back
+        t = asyncio.create_task(line.run("a"))
+        await until(lambda: runs == ["a"])
+        await drop()
+        gate.set()
+        assert await asyncio.wait_for(t, 5) == "done a"
+        # it ends while the line is down
+        gate.clear()
+        t = asyncio.create_task(line.run("b"))
+        await until(lambda: runs == ["a", "b"])
+        line.ws.transport.abort()
+        await until(lambda: not lap.ws)
+        gate.set()
+        assert await asyncio.wait_for(t, 8) == "done b"
+        await until(lambda: not lap._outbox)
+        # the question is put again, and a yes lost with the line does not count
+        async def slow(title, detail):
+            h.asked.append(title)
+            if len(h.asked) == 1:
+                await asyncio.sleep(60)
+            return True
+        h.ask = slow
+        t = asyncio.create_task(line.run("ask"))
+        await until(lambda: len(h.asked) == 1)
+        await drop()
+        assert await asyncio.wait_for(t, 5) == "ok True" and len(h.asked) == 2
+        # stopped while the line was down: the laptop hears it when it is back
+        gate.clear()
+        t = asyncio.create_task(line.run("c"))
+        await until(lambda: runs[-1] == "c")
+        line.ws.transport.abort()
+        await until(lambda: not line.online)
+        t.cancel()
+        await until(lambda: stopped == ["c"])
+        assert runs == ["a", "b", "ask", "c"]  # each once
+    linked(work)
+
+
+def test_after_a_reconnection_lost_work_is_sent_again_only_to_the_same_program():
+    async def go():
+        line, sent = LaptopLine(Host(), TOKEN), []
+
+        class Socket:
+            async def send(self, raw):
+                sent.append(json.loads(raw))
+        line.ws, line._boot = Socket(), "one"
+        t = asyncio.create_task(line.run("a"))
+        await until(lambda: sent)
+        await line._compare(line.ws, "one", set())  # never arrived
+        await line._compare(line.ws, "one", {sent[0]["id"], "old"})
+        assert [m["type"] for m in sent] == ["run", "run", "stop"] and sent[0] == sent[1] and sent[2]["id"] == "old"
+        await line._compare(line.ws, "two", set())  # the laptop's program was started again
+        with pytest.raises(Offline):
+            await t
+        assert len(sent) == 3
+    asyncio.run(go())
 
 
 def test_the_laptop_learns_that_a_card_ran_out_of_time():
@@ -369,7 +450,9 @@ def test_no_network_loses_no_call_and_fills_no_log(tmp_path):
     asyncio.run(go())
 
 
-def test_card_closes_when_the_laptop_leaves():
+def test_card_closes_when_the_laptop_leaves(monkeypatch):
+    monkeypatch.setattr("alzengebari_runner.link.GRACE_S", 0.2)
+
     async def work(line, lap, h, c):
         state = []
 
