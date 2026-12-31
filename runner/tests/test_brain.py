@@ -762,6 +762,74 @@ def test_hanging_up_before_the_step_question_is_answered_rings_back(tmp_path):
     assert asyncio.run(go()) == (True, [False])
 
 
+def test_hanging_up_before_the_go_ahead_rings_to_ask_for_it(tmp_path):
+    from types import SimpleNamespace
+
+    async def go(from_call=True, said="موافق", earlier="", live=True):
+        async def post(t):
+            pass
+        p = Phone(None, post, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        (tmp_path / "k").write_text("x" * 40)
+        p.from_call = from_call
+        first = p.session = SimpleNamespace(done=asyncio.Event(), _user_speech=[], agent_speech=[], notify=lambda *a, **k: None)
+        if earlier:
+            first.agent_speech.append((time.time() - 5, "موافق أبدأ؟"))
+            first._user_speech.append((time.time() - 4, 0, earlier))
+        asyncio.get_running_loop().call_later(0.1, first.done.set) if live else first.done.set()
+        rang = []
+
+        async def call(reason, say="", during=None):
+            rang.append(say)
+            s = SimpleNamespace(done=asyncio.Event(), _user_speech=[], agent_speech=[], notify=lambda *a, **k: None)
+            t = asyncio.create_task(during(s))
+            await asyncio.sleep(0.05)
+            s.agent_speech.append((time.time(), "موافق أبدأ؟"))
+            await asyncio.sleep(0.25)
+            if said:
+                s._user_speech.append((time.time(), 0, said))
+                await asyncio.sleep(1.2)
+            s.done.set()
+            await t
+        p.call = call
+        got = await asyncio.wait_for(p.consent("شوف آخر شات"), 9)
+        return got, len(rang), p.held, "شوف آخر شات" in "".join(rang)
+
+    async def all_of():
+        return await asyncio.gather(go(), go(live=False), go(said="لأ"), go(said=""), go(from_call=False), go(earlier="لأ", live=False))
+    yes, late, no, silent, typed, refused = asyncio.run(all_of())
+    assert yes == late == (True, 1, False, True)
+    assert no[:3] == (False, 1, False)
+    assert silent[:2] == (None, 1)  # then a card, and one ring only
+    assert typed[:2] == refused[:2] == (None, 0)
+
+
+def test_a_result_they_hung_up_on_is_rung_to_them_if_they_asked_for_a_call(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from alzengebari_runner import phone
+    monkeypatch.setattr(phone, "UNHEARD_S", 0.2)
+
+    async def go(asked, stays=0.0, after=False):
+        p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        s = p.session = SimpleNamespace(done=asyncio.Event(), notify=lambda *a, **k: None)
+        rang = []
+
+        async def call(reason, say="", **k):
+            rang.append(say)
+        p.call = call
+        p.ring_back = asked
+        await p.tell("النتيجة")
+        if after:  # "خلص وكلمني", said once the result was already there
+            await p._call_back()
+        await asyncio.sleep(stays)
+        s.done.set()
+        await asyncio.sleep(0.05)
+        return len(rang), "النتيجة" in "".join(rang)
+
+    async def all_of():
+        return await asyncio.gather(go(True), go(False, after=True), go(True, after=True), go(True, stays=0.4), go(False))
+    assert asyncio.run(all_of()) == [(1, True), (1, True), (1, True), (0, False), (0, False)]
+
+
 def test_a_command_card_says_what_it_is_for_above_the_exact_command(tmp_path):
     p = Policy([tmp_path])
     d = p.decide("Bash", {"command": "rm -rf old", "description": "يمسح النسخة القديمة"})
