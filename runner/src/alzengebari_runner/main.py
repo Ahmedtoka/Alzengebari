@@ -253,6 +253,14 @@ class Runner:
             self.call_tasks.setdefault(t, "ring")
         return bool(self.on_laptop)
 
+    def reports(self) -> str:
+        """Today's brief and report, newest first. Before the morning one is written, yesterday's are given with their date."""
+        since = datetime.now() - timedelta(days=1)
+        every = [e for e in self.journal.search(start=f"{since:%Y-%m-%d}", limit=100) if e["kind"] == "report"]
+        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000
+        got = [e for e in every if e["ts"] >= midnight] or every
+        return "\n\n".join(f"{e['title']} (written {datetime.fromtimestamp(e['ts'] / 1000):%Y-%m-%d %H:%M})\n{e['detail'][:3500]}" for e in got[:2])
+
     def recent(self) -> str:
         """What they asked for lately, for a call in which they ask about it."""
         since, out = (time.time() - RECENT_S) * 1000, [f"Still going on: {t['text'][:300]}" for t in self.journal.tasks("running") if t["id"] in self.on_laptop]
@@ -857,7 +865,7 @@ async def serve(cfg: dict[str, Any]) -> None:
             if cfg.get("voice_first") != "gemini":  # its credit no longer decides whether calls work
                 w.add("الصوت", watch.voice(r.phone.key, r.phone.spare_key))
             extra.append(w.stay())
-        r.phone.recent = r.recent
+        r.phone.recent, r.phone.reports = r.recent, r.reports
         r.phone.pending, r.phone.adopt, r.phone.reads = r.pending, r.adopt, lambda: (r._outside_n, policy.reads)
         policy = Policy([Path(f) for f in cfg["folders"]], [t for t in TOOLS if t != "Bash"] if server else TOOLS)
         r.policy, policy.outside, policy.data = policy, bool(store.get_state("outside")), bool(store.get_state("data"))

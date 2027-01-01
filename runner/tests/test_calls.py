@@ -265,3 +265,44 @@ def test_what_was_done_lately_is_known_in_a_call():
     r.journal.set_task(1, "running")
     got = r.recent()
     assert "Still going on: شغل شغال" in got and "اترفع المغرب" in got and "NONE" not in got and "سر" not in got
+
+
+def test_the_voice_is_told_when_it_goes_on_after_they_ended_the_call(tmp_path, monkeypatch):
+    monkeypatch.setattr(phone, "OVER_S", 0.2)
+
+    async def go(said, working=True, closing=0):
+        p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        if working:
+            p._asks.append(phone.Work("شوف الإيميل", time.time()))
+        s = line(_hangup_at=closing)
+        t = asyncio.create_task(p._hang_up(SimpleNamespace(session=s)))
+        for part in said:
+            s._user_speech.append((time.time(), 0, part))
+        await asyncio.sleep(1)
+        s.done.set()
+        await t
+        return len(s.notes), p.ring_back
+
+    async def all_of():
+        return await asyncio.gather(go(["طب خلاص ", "هكلمه."]), go(["المفروض تقفل"], working=False), go(["خلص وكلمني"], closing=1), go(["إيه آخر إيميل جالي؟"]), go(["المحل بيقفل إمتى؟"]))
+    assert asyncio.run(all_of()) == [(1, True), (1, False), (0, False), (0, False), (0, False)]
+
+
+def test_ways_of_ending_a_call():
+    for said in ("خلص وكلمني", "خلاص وكلمني", "خلصه وكلمني.", "خلص كله وكلمني", "اقفل", "اقفل إنت", "طب اقفل بقى"):
+        assert phone._OVER.search(said), said
+    for said in ("كلم أحمد", "خلاص تمام", "هيقفل الحساب", "اديني البريف", "قفلة اليوم كام"):
+        assert not phone._OVER.search(said), said
+    assert phone._verdict("موافق، خلاص هكلمه") == "yes" and phone._verdict("لأ") == "no"
+
+
+def test_the_brief_of_today_and_what_is_new_are_told_at_once(tmp_path):
+    r, *_ = make()
+    p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+    p.reports = r.reports
+    assert "No brief" in asyncio.run(p._today())
+    r.journal.add("laptop", "نتيجة: تحديث", "مش البريف")
+    r.journal.add("report", "ملخص الصبح", "مبيعات امبارح")
+    got = asyncio.run(p._today())
+    assert "مبيعات امبارح" in got and "مش البريف" not in got
+    assert "بريف النهارده" in asyncio.run(p._updates())
