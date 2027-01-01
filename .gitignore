@@ -27,3 +27,6 @@ __pycache__/
 .pytest_cache/
 .idea/
 .vscode/
+
+# Recordings made for the user
+/videos/
