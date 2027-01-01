@@ -262,6 +262,9 @@ def test_laptop_needs_its_token():
 class FakeLine:
     online, folders = False, []
 
+    async def people(self, people):
+        self.told = people
+
     async def run(self, text):
         return f"عملت {text}"
 

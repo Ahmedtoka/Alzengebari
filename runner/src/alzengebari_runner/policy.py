@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import chats, sheets, systems
-from .mind import LAPTOP, MIND, with_files
+from .mind import LAPTOP, MIND, brand_request, with_files
 
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "WebSearch", "WebFetch"]
 
@@ -110,7 +110,7 @@ class Policy:
 
     def decide(self, tool: str, args: dict[str, Any]) -> Decision:
         if tool in MIND:
-            return self._mind(tool.removeprefix("mcp__phone__"), args) if self.outside or (self.data and tool != f"mcp__phone__{LAPTOP}") else Decision("allow")
+            return self._mind(tool.removeprefix("mcp__phone__"), args) if self.outside or (self.data and tool not in (f"mcp__phone__{LAPTOP}", "mcp__phone__research_brand")) else Decision("allow")
         if tool in TOOLS and tool not in self.tools:
             return Decision("deny", detail=f"{tool} is not available here")
         if tool in ("Glob", "Grep"):
@@ -163,8 +163,12 @@ class Policy:
         """What would outlive a conversation that a web page or a shared file could have steered."""
         if name == LAPTOP:
             return self._ask(START_WORK, with_files(args))
-        if name == "remind" and args.get("how") == "task":
-            return self._ask("يحدد شغل يتعمل لوحده في ميعاد", f"{args.get('at', '')} {args.get('repeat', '')}\n{args.get('text', '')}")
+        if name == "research_brand":
+            return self._ask(START_WORK, brand_request(args))
+        if name == "remind" and args.get("how") in ("task", "news"):
+            return self._ask("يحدد شغل يتعمل لوحده في ميعاد", f"{args.get('at', '')} {args.get('repeat', '')} {args.get('hours') or ''}\n{args.get('text', '')}")
+        if name == "watch_mail" and args.get("do") == "add":
+            return self._ask("يرن عليك لما ييجي إيميل من حد", f"{args.get('name', '')}\n{args.get('match', '')}")
         if name == "remember":
             return self._ask("يحفظ معلومة في الذاكرة", str(args.get("fact", "")))
         return Decision("allow")

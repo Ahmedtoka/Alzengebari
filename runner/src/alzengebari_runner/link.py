@@ -99,6 +99,8 @@ class LaptopLine:
                     self.host.note(str(m["kind"])[:20], str(m["title"]), str(m.get("detail", "")))
                 elif t == "say" and hasattr(self.host, "said"):
                     self.host.said(str(m["text"])[:20000])
+                elif t == "mail" and hasattr(self.host, "mail"):
+                    self.host.mail(m)
                 elif t == "know" and hasattr(self.host, "know"):
                     self.host.know(str(m["name"]), str(m["text"])[:200_000])
                 elif t in ("ask", "file"):
@@ -162,6 +164,12 @@ class LaptopLine:
         except (OSError, ConnectionClosed) as e:
             raise Offline from e
 
+    async def people(self, people: list[dict[str, Any]]) -> None:
+        """Whose mail the laptop should look out for."""
+        if self.ws:
+            with contextlib.suppress(ConnectionClosed, OSError):  # sent again at the next connection
+                await self.ws.send(json.dumps({"type": "people", "people": people}))
+
     async def backup(self, name: str, data: bytes) -> None:
         """A second copy of the assistant's memory, on the laptop."""
         if self.ws:
@@ -200,6 +208,7 @@ class Laptop:
         self.inbox = inbox
         self.backups: Path | None = None
         self.keep_chat: Callable[[str, bytes], Awaitable[None]] | None = None
+        self.on_people: Callable[[list[dict[str, Any]]], None] | None = None
         self._chats: set[asyncio.Task[Any]] = set()
         self._waiting: dict[str, asyncio.Future[bool]] = {}
         self._jobs: dict[str, asyncio.Task[Any]] = {}
@@ -232,11 +241,19 @@ class Laptop:
         return await self._call({"type": "ask", "title": title, "detail": detail})
 
     async def say(self, text: str) -> None:
-        """A message for the user that answers no request. Waits for the line if it is down."""
+        """A message for the user that answers no request."""
+        await self._pass({"type": "say", "text": text})
+
+    async def mail(self, m: dict[str, str]) -> None:
+        """A message from someone the user wants to hear of at once."""
+        await self._pass({**m, "type": "mail"})
+
+    async def _pass(self, m: dict[str, Any]) -> None:
+        """Waits for the line if it is down."""
         while True:
             try:
                 if self.ws:
-                    await self.ws.send(json.dumps({"type": "say", "text": text}))
+                    await self.ws.send(json.dumps(m))
                     return
             except (OSError, ConnectionClosed):
                 pass
@@ -327,6 +344,8 @@ class Laptop:
                             c = asyncio.create_task(self._chat(str(m["name"]), base64.b64decode(m["data"])))
                             self._chats.add(c)
                             c.add_done_callback(self._chats.discard)
+                        elif m["type"] == "people" and self.on_people:
+                            self.on_people(m["people"])
                         elif m["type"] == "backup" and self.backups:
                             await asyncio.to_thread(self._backup, str(m["name"]), base64.b64decode(m["data"]))
                         elif m["type"] == "stop":

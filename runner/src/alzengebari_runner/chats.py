@@ -7,6 +7,7 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime
@@ -265,8 +266,28 @@ def _guard() -> list[str]:
     return ["--setting-sources", "", "--strict-mcp-config", "--disallowedTools", ",".join(deny_rules())]
 
 
+# Windows asks which program should open a claude:// link when it has no default for it, and the chat shows only after the user picks one.
+# Naming the app in the request leaves nothing to ask.
+_OPEN = """$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[void][Windows.System.Launcher,Windows.System,ContentType=WindowsRuntime]; [void][Windows.System.LauncherOptions,Windows.System,ContentType=WindowsRuntime]
+$o=New-Object Windows.System.LauncherOptions; $o.TargetApplicationPackageFamilyName=(Get-AppxPackage AnthropicPBC.Claude | Select-Object -First 1).PackageFamilyName
+$m=([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0].MakeGenericMethod([bool])
+$t=$m.Invoke($null,@([Windows.System.Launcher]::LaunchUriAsync([Uri]'claude://resume?session=SID',$o)))
+if (-not $t.Wait(20000) -or -not $t.Result) { exit 1 }"""
+
+
+def _open_in_app(sid: str) -> bool:
+    if sys.platform != "win32":
+        return False
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _OPEN.replace("SID", str(uuid.UUID(sid)))], timeout=60, capture_output=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    return r.returncode == 0
+
+
 def _show(sid: str, folder: Path) -> None:
-    """Hands a chat to the Claude app, which takes one over only from a real console window; it gets one, minimised."""
+    """Puts a chat in the Claude app. Without the app from the Store, Claude Code hands it over, which it does only from a real console window; it gets one, minimised."""
+    if _open_in_app(sid):
+        return
     kw: dict[str, Any] = {}
     if hasattr(subprocess, "STARTUPINFO"):
         kw["startupinfo"] = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=7)

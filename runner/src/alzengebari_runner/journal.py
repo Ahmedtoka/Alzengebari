@@ -16,6 +16,8 @@ from typing import Any
 MAX_FACTS = 200
 LATE_S = 2 * 3600
 REPEATS = {"": None, "daily": timedelta(days=1), "weekly": timedelta(days=7)}
+HOWS = ("message", "call", "task", "news")
+DAYTIME = "9-24"  # work that repeats within a day keeps to these hours unless they ask for others
 _KEYS = re.compile(r"\b(?:sk|ak|at|pt|xi|ghp|gho|xox[a-z])[-_][A-Za-z0-9_\-]{16,}|\bgithub_pat_\w{20,}|\bAIza[\w\-]{30,}"
                    r"|\beyJ[\w\-]{10,}\.[\w\-]{10,}\.[\w\-]{5,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[^\n]*|$)")
 
@@ -45,6 +47,36 @@ def clean(text: str, limit: int = 8000) -> str:
     return _URL_PASS.sub(r"\1[سر محذوف]", _SAID.sub(r"\1[سر محذوف]", text))[:limit]
 
 
+def step_of(repeat: str) -> timedelta | None:
+    """How far apart a repeating thing is: daily, weekly, or every:6h and every:30m."""
+    if repeat in REPEATS:
+        return REPEATS[repeat]
+    if m := re.fullmatch(r"every:(\d{1,3})([mh])", repeat):
+        step = timedelta(**{"hours" if m[2] == "h" else "minutes": int(m[1])})
+        if step >= timedelta(minutes=30):
+            return step
+    raise ValueError("repeat is empty, daily, weekly, or like every:6h or every:30m (30 minutes at least)")
+
+
+def window(hours: str) -> tuple[int, int] | None:
+    if not hours:
+        return None
+    m = re.fullmatch(r"(\d{1,2})-(\d{1,2})", hours)
+    if not m or not 0 <= int(m[1]) < int(m[2]) <= 24:
+        raise ValueError("hours is like 9-24: from that hour until before the other, on the same day")
+    return int(m[1]), int(m[2])
+
+
+def next_time(due: datetime, step: timedelta, hours: str, now: float) -> datetime:
+    """The next time after now. One that falls outside the hours moves to when they open."""
+    w = window(hours)
+    while due.timestamp() <= now:
+        due += step
+        if w and not w[0] <= due.hour < w[1]:
+            due = due.replace(hour=w[0], minute=0) + timedelta(days=due.hour >= w[1])
+    return due
+
+
 class Journal:
     def __init__(self, path: Path | str):
         self.path = path
@@ -52,6 +84,8 @@ class Journal:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        if "hours" not in {r["name"] for r in self.db.execute("PRAGMA table_info(reminders)")}:
+            self.db.execute("ALTER TABLE reminders ADD COLUMN hours TEXT NOT NULL DEFAULT ''")
 
     # log
     def add(self, kind: str, title: str, detail: str = "") -> int:
@@ -99,16 +133,22 @@ class Journal:
         return row is not None
 
     # reminders
-    def remind(self, at: str, text: str, how: str = "message", repeat: str = "") -> dict[str, Any]:
+    def remind(self, at: str, text: str, how: str = "message", repeat: str = "", hours: str = "") -> dict[str, Any]:
         due = datetime.fromisoformat(at)
-        if how not in ("message", "call", "task") or repeat not in REPEATS or not text.strip():
-            raise ValueError("how is message, call or task; repeat is empty, daily or weekly")
+        if how not in HOWS or not text.strip():
+            raise ValueError("how is message, call, task or news, and the text must say what")
+        step = step_of(repeat)
+        window(hours)
+        if step and step < timedelta(days=1):
+            hours = hours or DAYTIME
+        else:
+            hours = ""
         if due.timestamp() < time.time() - 60:
             raise ValueError("that time has passed")
-        cur = self.db.execute("INSERT INTO reminders (due, how, text, repeat) VALUES (?, ?, ?, ?)",
-                              (int(due.timestamp()), how, clean(text, 2000), repeat))
+        cur = self.db.execute("INSERT INTO reminders (due, how, text, repeat, hours) VALUES (?, ?, ?, ?, ?)",
+                              (int(due.timestamp()), how, clean(text, 2000), repeat, hours))
         self.add("reminder", f"ميعاد جديد {due:%Y-%m-%d %H:%M}", text)
-        return {"id": cur.lastrowid, "at": f"{due:%Y-%m-%d %H:%M}"}
+        return {"id": cur.lastrowid, "at": f"{due:%Y-%m-%d %H:%M}", **({"hours": hours} if hours else {})}
 
     def reminders(self) -> list[dict[str, Any]]:
         return [{**dict(r), "at": f"{datetime.fromtimestamp(r['due']):%Y-%m-%d %H:%M}"}
@@ -125,11 +165,9 @@ class Journal:
         now = time.time() if now is None else now
         out = []
         for r in self.db.execute("SELECT * FROM reminders WHERE state = 'waiting' AND due <= ? ORDER BY due", (now,)).fetchall():
-            step = REPEATS[r["repeat"]]
+            step = step_of(r["repeat"])
             if step:
-                nxt = datetime.fromtimestamp(r["due"])
-                while nxt.timestamp() <= now:
-                    nxt += step
+                nxt = next_time(datetime.fromtimestamp(r["due"]), step, r["hours"], now)
                 self.db.execute("UPDATE reminders SET due = ? WHERE id = ?", (int(nxt.timestamp()), r["id"]))
             else:
                 self.db.execute("UPDATE reminders SET state = 'done' WHERE id = ?", (r["id"],))

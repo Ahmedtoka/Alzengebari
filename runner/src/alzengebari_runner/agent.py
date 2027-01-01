@@ -46,7 +46,8 @@ asking, and only when the user themself says them. When they ask about something
 - Meetings they recorded are files in the Meetings folder, named by day and time, with the summary first and then every word. \
 When they ask about a meeting, find it there and answer from it.
 - To record a meeting now they tap "Record a meeting" on the app's home screen, or call you and say «ابدأ الميتينج». You cannot start the recording from here: tell them that in one line.
-- For anything at a later time use remind. "كلمني الساعة ..." is remind with how=call.
+- For anything at a later time use remind. "كلمني الساعة ..." is remind with how=call. "كل 6 ساعات كلمني وقولي آخر أخبار مشروع كذا" is remind with how=news and repeat=every:6h; start it one interval from now unless they name a time. Say when the first one is, and the hours it keeps to.
+- Several requests in one message are several pieces of work: start each of them, then answer once, with a line for each.
 {laptop}
 What you know about the user:
 {facts}"""
@@ -55,6 +56,8 @@ The laptop is {state}. It can also read the user's last Claude chat on a project
 read their Outlook mail (nothing can send, move or delete mail; for that offer a draft or say it is theirs to do), find and read their Excel files, start a chat in their Claude app or write in one, and do coding work on a separate copy of a project. Everything else you do yourself, at once.
 - {know} holds notes the laptop keeps up to date: projects/ (where each project stands), latest/ (the last figures read from the systems, and new mail, with their time), and night/ (what was done each night: use it for "عملت إيه بالليل"). \
 When the laptop is off, or they only ask where a project stands or what was done at night, answer from there at once and say the note's time.
+- When they say "خلص وكلمني" or "كلمني لما تخلص" about work for the laptop, hand it over with call_when_done=true. Do not use call_me for that: it rings now.
+- "بص على البراند ده", "حلله" or "ماركت ريسيرش" about a brand is research_brand. "لو جه إيميل من فلان كلمني" is watch_mail.
 - Coding work "at night": pass it on with run_on_laptop, saying it is for tonight. The laptop starts it at 1 and the result comes in the morning by itself, so set no reminder.
 - When they ask for a report as a file, make_sheet and send_file. Live figures for it come from the laptop, so pass the whole wish there.
 - Results you remember are old. When they ask for the latest, an update or how things stand, always get a new reading with run_on_laptop, \
@@ -87,11 +90,11 @@ class Agent:
     def __init__(self, policy: Policy, approvals: Asker, model: str | None = None,
                  ring: Callable[[str], bool] | None = None,
                  send: Callable[[Path, str], Awaitable[None]] | None = None, *, where: str = "on their own Windows PC",
-                 journal: Journal | None = None, laptop: Callable[[str], str] | None = None,
+                 journal: Journal | None = None, laptop: Callable[[str, bool], str] | None = None, people_changed: Callable[[], None] = lambda: None,
                  laptop_on: Callable[[], bool] = lambda: False, note: Callable[[str, str, str], Any] | None = None,
                  live: dict[str, reports.Report] | None = None, desk: Desk | None = None):
         """`ring` starts a call to the user and says whether it could; None: calls are not set up."""
-        self.where, self.journal, self.laptop, self.laptop_on = where, journal, laptop, laptop_on
+        self.where, self.journal, self.laptop, self.laptop_on, self.people_changed = where, journal, laptop, laptop_on, people_changed
         self.live, self.desk = live or {}, desk
         policy.reports = set(self.live)
         self.note = note or (journal.add if journal else lambda kind, title, detail: None)
@@ -144,7 +147,7 @@ class Agent:
                 return {"content": [{"type": "text", "text": f"The report did not work ({type(e).__name__}). Give no figures."}], "is_error": True}
             return {"content": [{"type": "text", "text": text}]}
         return create_sdk_mcp_server("phone", tools=[
-            send_file, make_sheet_tool(lambda: self.policy.writable[0]), *(self.desk.tools() if self.desk else []), *([] if self.journal else [chat, projects, find, read]), *([report] if self.live else []), *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop) if self.journal else [])])
+            send_file, make_sheet_tool(lambda: self.policy.writable[0]), *(self.desk.tools() if self.desk else []), *([] if self.journal else [chat, projects, find, read]), *([report] if self.live else []), *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop, self.people_changed) if self.journal else [])])
 
     async def _hook(self, data: Any, tool_use_id: str | None, ctx: Any) -> dict[str, Any]:
         d = self.policy.decide(data["tool_name"], data["tool_input"])

@@ -125,12 +125,12 @@ def test_which_voice_is_used_depends_on_the_keys(tmp_path):
         phone()._voice_agent()
     (tmp_path / "g").write_text("G\n")
     b = phone()._voice_agent().backend()
-    assert phone().ready and isinstance(b, GeminiLive) and b.model == spare.LIVE_MODEL and b.api_key == "G"
+    assert phone().ready and isinstance(b.on, GeminiLive) and b.on.model == spare.LIVE_MODEL and b.on.api_key == "G"
     (tmp_path / "e").write_text("E")
     b = phone()._voice_agent().backend()
     assert isinstance(b, spare.Either) and isinstance(b.active, ElevenLabs)
     b = Phone(None, None, None, key_file=tmp_path / "e", state_file=tmp_path / "s", spare_file=tmp_path / "g", gemini_first=True)._voice_agent().backend()
-    assert isinstance(b.active, GeminiLive) and isinstance(b.second, ElevenLabs)
+    assert isinstance(b.active.on, GeminiLive) and isinstance(b.second, ElevenLabs)
     (tmp_path / "g").unlink()
     assert isinstance(phone()._voice_agent().backend(), ElevenLabs)
 
@@ -181,3 +181,74 @@ def test_the_credit_warning_says_what_happens_next(monkeypatch):
     monkeypatch.setattr(watch.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(
         lambda r: httpx.Response(200, json={"character_count": 95, "character_limit": 100}))))
     assert "جيميناي" in asyncio.run(watch.voice(lambda: "E", lambda: "G")()) and "هتقف" in asyncio.run(watch.voice(lambda: "E")())
+
+
+def test_a_call_outlives_the_engines_session(monkeypatch):
+    monkeypatch.setattr(spare.Longer, "MARGIN_S", 58.8)
+    monkeypatch.setattr(spare.Longer, "QUIET_S", 0.2)
+
+    async def go():
+        call = ToolCall("1", "run_task", {})
+        made, used, seen = [], [], []
+
+        def make():
+            first = not made
+            made.append(Engine(str(len(made)), connects=len(made) != 1, says=[Transcript("user", "السعر كام؟"), ToolCalls([call])] if first else [AudioOut(b"n")], limit=60))
+            return made[-1]
+        monkeypatch.setattr(spare.Longer, "life", None, raising=False)
+        e = spare.Longer(make, lambda: used.append(1))
+        assert e.max_session_s is None
+        await e.connect("i", ["t"])
+
+        async def listen():
+            async for ev in e.events():
+                seen.append(ev)
+        t = asyncio.create_task(listen())
+        for _ in range(60):
+            await asyncio.sleep(0.05)
+            if len(made) == 2:
+                break
+        assert e.on is made[0] and not made[0].gone.is_set()  # a renewal that fails leaves the call as it was
+        e._until = 0
+        for _ in range(60):
+            await asyncio.sleep(0.05)
+            if any(isinstance(x, AudioOut) for x in seen):
+                break
+        assert e.on is made[2] and made[0].gone.is_set() and made[2].start == ("i", ["t"]) and len(used) == 2
+        assert "السعر كام؟" in made[2].got[0][1] and made[2].got[0][2] is False
+        await e.send_tool_results([ToolResult(call, "مية")])
+        assert made[2].got[-1][0] == "text" and "مية" in made[2].got[-1][1]
+        await e.close()
+        await asyncio.wait_for(t, 2)
+    asyncio.run(go())
+
+
+def test_a_drop_before_the_end_is_not_hidden():
+    async def go():
+        a = Engine("a", drops=True, limit=900)
+        e = spare.Longer(lambda: a)
+        await e.connect("", [])
+        a.gone.set()
+        with pytest.raises(ConnectionClosedError):
+            async for _ in e.events():
+                pass
+    asyncio.run(go())
+
+
+def test_free_calls_are_counted_and_their_end_is_explained():
+    from test_runner import make, until
+
+    async def go():
+        r, relay, *_ = make()
+        r.daily = 6
+        assert r.voice_failed() == ""
+        for _ in range(3):
+            r.voice_used()
+        await until(lambda: relay.sent)
+        assert len(relay.sent) == 1 and "فاضل 4" in relay.sent[0]
+        for _ in range(3):
+            r.voice_used()
+        assert "خلصت النهارده" in r.voice_failed() and r.status()["voice_used"] == 6
+        r.journal.set("voice_day", "2020-01-01 9")
+        assert r.status()["voice_used"] == 0
+    asyncio.run(go())

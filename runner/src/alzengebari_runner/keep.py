@@ -14,7 +14,8 @@ from . import mail, reports, systems
 from .journal import Journal, clean
 
 log = logging.getLogger("alzengebari.keep")
-READ_EVERY_S, SEND_EVERY_S = 3600, 20
+READ_EVERY_S, SEND_EVERY_S, MAIL_EVERY_S = 3600, 20, 60
+BACK_S = 300  # mail can reach Outlook a little after the time it carries
 TABLE = "Table."  # marks a note the dashboard can draw
 AWAKE = range(8, 24)  # the systems are asked for figures only in these hours
 
@@ -53,6 +54,25 @@ class Keeper:
                 log.warning("mail was not read: %s", type(e).__name__)
         await self.look()
 
+    def set_people(self, people: list[dict[str, Any]]) -> None:
+        if people and not json.loads(self.state.get("people") or "[]"):
+            self.state.set("mail_from", str(datetime.now().timestamp()))  # only what comes from now on
+        self.state.set("people", json.dumps(people, ensure_ascii=False))
+
+    async def watch_mail(self) -> None:
+        """Tells the server of each new message from the people the user named, once."""
+        people = json.loads(self.state.get("people") or "[]")
+        if not people:
+            return
+        now = datetime.now().timestamp()
+        since = max(float(self.state.get("mail_from") or now), now - 3 * 86400)
+        told = json.loads(self.state.get("mail_told") or "[]")
+        for m in await asyncio.to_thread(mail.arrived, people, since, set(told)):
+            await self.line.mail({k: v for k, v in m.items() if k != "id"})
+            told = [*told, m["id"]][-300:]
+            self.state.set("mail_told", json.dumps(told))
+        self.state.set("mail_from", str(max(since, now - BACK_S)))
+
     async def look(self) -> None:
         """An alert is a query that should find nothing. The user hears of each once a day at most, and only when it changed."""
         for name, a in self.alerts.items():
@@ -86,7 +106,7 @@ class Keeper:
                 self._sent[name] = mark
 
     async def stay(self) -> None:
-        last = float(self.state.get("read_at") or 0)
+        last, looked = float(self.state.get("read_at") or 0), 0.0
         while True:
             try:
                 now = datetime.now()
@@ -94,6 +114,9 @@ class Keeper:
                     last = now.timestamp()
                     self.state.set("read_at", str(last))
                     await self.read_all()
+                if self.mail and now.timestamp() - looked >= MAIL_EVERY_S:
+                    looked = now.timestamp()
+                    await self.watch_mail()
                 if self.line.ws:
                     await self.send()
             except Exception:
