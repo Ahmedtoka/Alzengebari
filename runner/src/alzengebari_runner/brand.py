@@ -393,7 +393,7 @@ CSS = """@font-face{font-family:Alexandria;src:url(data:font/woff2;base64,FONT) 
 .figs{display:grid;grid-template-columns:repeat(4,1fr);gap:4mm;margin-bottom:8mm}.figs div{border-top:1mm solid var(--brass);padding-top:2.5mm}.figs b{display:block;font-size:17pt;line-height:1.3}.figs span{color:var(--quiet);font-size:9pt;line-height:1.5;display:block}
 h2{font-size:15.5pt;line-height:1.45;margin:9mm 0 2.5mm;color:var(--sea);break-after:avoid}h3{font-size:11.5pt;margin:5mm 0 1.5mm;break-after:avoid}
 p{margin-bottom:2.5mm;max-width:165mm}ul,ol{padding-inline-start:6mm;margin-bottom:3mm}li{margin-bottom:1.3mm}
-table{width:100%;border-collapse:collapse;margin:2mm 0 4mm;font-size:8.8pt;line-height:1.55}th{text-align:start;background:var(--wash);font-weight:600}th,td{padding:1.7mm 2mm;border-bottom:.25mm solid var(--line);vertical-align:top;overflow-wrap:anywhere}tr{break-inside:avoid}thead{display:table-header-group}
+table{width:100%;border-collapse:collapse;margin:2mm 0 4mm;font-size:8.8pt;line-height:1.55}th{text-align:start;background:var(--wash);font-weight:600}th,td{padding:1.7mm 2mm;border-bottom:.25mm solid var(--line);vertical-align:top;overflow-wrap:break-word}tr{break-inside:avoid}thead{display:table-header-group}
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:4mm;margin:2mm 0 4mm}.cards section{background:var(--wash);border-radius:3mm;padding:4mm;break-inside:avoid}.cards h3{margin-top:0}
 .bars{margin:2mm 0 5mm;display:grid;gap:1.6mm}.bars div{display:grid;grid-template-columns:42mm 1fr 30mm;gap:3mm;align-items:center;font-size:9pt}.bars i{display:block;height:4.4mm;background:var(--sea);border-radius:0 1mm 1mm 0}.bars .hi i{background:var(--brass)}.bars span:last-child{direction:ltr;text-align:end}
 .note{border-inline-start:1mm solid var(--brass);padding-inline-start:4mm;color:var(--quiet);font-size:9.5pt}
@@ -401,7 +401,7 @@ table{width:100%;border-collapse:collapse;margin:2mm 0 4mm;font-size:8.8pt;line-
 
 SHAPE = {"type": "object", "required": ["brand", "title", "intro", "figures", "sections", "sources"], "properties": {
     "brand": {"type": "string"}, "title": {"type": "string", "description": "the finding, in one line"}, "intro": {"type": "string"},
-    "figures": {"type": "array", "description": "up to 4 figures that matter most", "items": {"type": "object", "properties": {"value": {"type": "string"}, "label": {"type": "string"}}}},
+    "figures": {"type": "array", "description": "up to 4 figures that matter most; value is the number alone, at most 10 characters, and everything else goes in label", "items": {"type": "object", "properties": {"value": {"type": "string"}, "label": {"type": "string"}}}},
     "sections": {"type": "array", "items": {"type": "object", "required": ["title", "blocks"], "properties": {"title": {"type": "string"}, "blocks": {"type": "array", "items": {
         "type": "object", "required": ["kind"], "description": "text {text}; list {title?, items}; table {title?, head, rows}; bars {title?, unit?, items:[{label, value, highlight?}]}; cards {items:[{title, items}]}; note {text}",
         "properties": {"kind": {"type": "string", "enum": ["text", "list", "table", "bars", "cards", "note"]}, "title": {"type": "string"}, "text": {"type": "string"}, "unit": {"type": "string"},
@@ -409,35 +409,41 @@ SHAPE = {"type": "object", "required": ["brand", "title", "intro", "figures", "s
     "sources": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "url": {"type": "string"}}}}}}
 
 
+def _words_in(x: Any) -> str:
+    """Text for a page that runs from right to left: a piece with no Arabic in it keeps its own order and stays in its place."""
+    t = str("" if x is None else x)
+    return html.escape(t) if re.search("[\u0600-\u06ff]", t) or not t else f"<bdi>{html.escape(t)}</bdi>"
+
+
 def _block(b: dict[str, Any]) -> str:
-    e = lambda x: html.escape(str("" if x is None else x))  # noqa: E731
+    e = _words_in
     kind, items = b.get("kind"), b.get("items") or []
     head = f"<h3>{e(b['title'])}</h3>" if b.get("title") else ""
     if kind in ("text", "note"):
-        return head + "".join(f"<p{' class=note' if kind == 'note' else ''} dir=auto>{e(p)}</p>" for p in str(b.get("text") or "").split("\n") if p.strip())
+        return head + "".join(f"<p{' class=note' if kind == 'note' else ''}>{e(p)}</p>" for p in str(b.get("text") or "").split("\n") if p.strip())
     if kind == "list":
-        return head + "<ul>" + "".join(f"<li dir=auto>{e(i)}</li>" for i in items) + "</ul>"
+        return head + "<ul>" + "".join(f"<li>{e(i)}</li>" for i in items) + "</ul>"
     if kind == "table":
-        rows = "".join("<tr>" + "".join(f"<td dir=auto>{e(c)}</td>" for c in r) + "</tr>" for r in b.get("rows") or [])
+        rows = "".join("<tr>" + "".join(f"<td>{e(c)}</td>" for c in r) + "</tr>" for r in b.get("rows") or [])
         return f"{head}<table><thead><tr>{''.join(f'<th>{e(h)}</th>' for h in b.get('head') or [])}</tr></thead><tbody>{rows}</tbody></table>"
     if kind == "cards":
-        return head + "<div class=cards>" + "".join(f"<section><h3>{e(c.get('title'))}</h3><ul>{''.join(f'<li dir=auto>{e(i)}</li>' for i in c.get('items') or [])}</ul></section>"
+        return head + "<div class=cards>" + "".join(f"<section><h3>{e(c.get('title'))}</h3><ul>{''.join(f'<li>{e(i)}</li>' for i in c.get('items') or [])}</ul></section>"
                                                      for c in items if isinstance(c, dict)) + "</div>"
     if kind == "bars":
         got = [(c, n) for c in items if isinstance(c, dict) and (n := float(c.get("value") or 0)) >= 0]
         top = max((n for _, n in got), default=0) or 1
-        return head + "<div class=bars>" + "".join(f"<div{' class=hi' if c.get('highlight') else ''}><span dir=auto>{e(c.get('label'))}</span><i style='width:{max(.6, n / top * 100):.1f}%'></i>"
+        return head + "<div class=bars>" + "".join(f"<div{' class=hi' if c.get('highlight') else ''}><span>{e(c.get('label'))}</span><i style='width:{max(.6, n / top * 100):.1f}%'></i>"
                                                     f"<span>{e(_money(n) if n else 0)} {e(b.get('unit') or '')}</span></div>" for c, n in got) + "</div>"
     raise ValueError(f"no such kind of block: {kind}")
 
 
 def page(r: dict[str, Any], now: datetime) -> str:
-    e = html.escape
+    e, w = html.escape, _words_in
     font = Path(__file__).with_name("Alexandria.woff2")
     css = CSS.replace("FONT", base64.b64encode(font.read_bytes()).decode() if font.is_file() else "")
-    figs = "".join(f"<div><b dir=auto>{e(str(f.get('value', '')))}</b><span>{e(str(f.get('label', '')))}</span></div>" for f in r["figures"][:4])
-    body = "".join(f"<h2>{e(str(s['title']))}</h2>" + "".join(_block(b) for b in s["blocks"]) for s in r["sections"])
-    src = "".join(f"<li><a dir=auto href='{e(u)}'>{e(str(s.get('name') or u))}</a></li>" for s in r["sources"] if (u := str(s.get("url") or "")).startswith(("http://", "https://")))
+    figs = "".join(f"<div><b>{w(f.get('value'))}</b><span>{w(f.get('label'))}</span></div>" for f in r["figures"][:4])
+    body = "".join(f"<h2>{w(s['title'])}</h2>" + "".join(_block(b) for b in s["blocks"]) for s in r["sections"])
+    src = "".join(f"<li><a href='{e(u)}'>{w(s.get('name') or u)}</a></li>" for s in r["sources"] if (u := str(s.get("url") or "")).startswith(("http://", "https://")))
     return (f"<!doctype html><html lang=ar dir=rtl><meta charset=utf-8><title>{e(str(r['brand']))}</title><style>{css}</style><div class=cover><h1>{e(str(r['title']))}</h1>"
             f"<p>{e(str(r['intro']))}</p><p>{e(str(r['brand']))}، {now:%Y-%m-%d}</p></div><div class=figs>{figs}</div>{body}<h2>المصادر</h2><ol class=src>{src}</ol></html>")
 
