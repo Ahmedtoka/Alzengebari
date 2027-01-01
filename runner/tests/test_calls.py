@@ -176,3 +176,92 @@ def test_a_spoken_sentence_comes_bare_from_either_kind_of_answer():
             seen.append(req.url.path)  # noqa: B023
             return httpx.Response(200, json=answer) if len(seen) > 1 else httpx.Response(429)  # noqa: B023
         assert spare.speak("k", "آه", "v", transport=httpx.MockTransport(reply)) == bare and len(seen) == 2
+
+
+def test_a_yes_handed_over_as_new_work_is_not_taken(tmp_path, monkeypatch):
+    async def go(said):
+        ran = []
+
+        async def work(t):
+            ran.append(t)
+            return t
+        p = Phone(None, lambda t: asyncio.sleep(0), work, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        p.call = lambda *a, **k: asyncio.sleep(0)
+        s = p.session = line()
+        monkeypatch.setattr("agentring.voice.tools.current_session", lambda: s)
+        t = asyncio.create_task(p._ask_aloud(s, "note"))
+        await asyncio.sleep(0.05)
+        s.agent_speech.append((time.time(), "محتاجة إذنك أشوف التعديلات. موافق أبدأ؟"))
+        await asyncio.sleep(0.15)
+        s._user_speech.append((time.time(), 0, said))
+        first = await p._run_task("شوف التعديلات", True)
+        await asyncio.sleep(0.05)
+        took, kept = list(ran), p.ring_back
+        again = await p._run_task("حاجة تانية خالص")
+        await asyncio.sleep(0.05)
+        t.cancel()
+        return first, took, kept, again, ran[-1], p.handed
+    first, took, kept, again, last, handed = asyncio.run(go("موافق."))
+    assert first == phone.ALREADY and took == [] and kept and last == "حاجة تانية خالص" and handed == ["حاجة تانية خالص"] and again != phone.ALREADY
+    first, took, *_ = asyncio.run(go("موافق وكمان ابعتلي تقرير المبيعات"))
+    assert first != phone.ALREADY and took == ["شوف التعديلات"]
+
+
+def test_a_card_that_ran_out_does_not_take_away_a_promised_result(tmp_path):
+    async def go(picks_up):
+        r, relay, store, say = make()
+        r.approvals._timeout = 0.03
+        p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        p.ring_back, rang = True, []
+
+        async def call(reason, say="", **k):
+            rang.append(say)
+            return picks_up
+        p.call = call
+        await p.tell("آخر تحديث كان المغرب", final=False)  # ready, while a card for other work is still up
+        assert not await r.ask(START_WORK, "شوف الملفات")
+        await p.tell("ما اتعملش", final=True)
+        assert len(rang) == 1 and "آخر تحديث كان المغرب" in rang[0]
+        s = p.session = line()
+        told = await p._recent_work()
+        return told, p._untold, await p._call_back(), s
+    told, left, back, _ = asyncio.run(go(False))  # not answered: they hear it when they call
+    assert "آخر تحديث كان المغرب" in told and not left and back.startswith(phone.JUST_DONE)
+    assert "آخر تحديث كان المغرب" not in asyncio.run(go(True))[0]
+
+
+def test_asked_to_ring_back_with_nothing_going_on_still_brings_a_call(tmp_path):
+    async def go(ask):
+        seen, rang = [], []
+
+        async def claude(t):
+            seen.append(t)
+            return "آخر تحديث كان المغرب"
+        r, relay, store, say = make(claude)
+        p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+
+        async def call(reason, say="", **k):
+            rang.append(say)
+            return True
+        p.call = call
+        s = p.session = line()
+        if ask:
+            assert "Nothing" in await p._call_back()
+        s.done.set()
+        p._check([("user", "كنت طلبت منك حاجات وما بعتليش"), ("agent", "هراجع"), ("user", "خلاص وكلمني")])
+        await asyncio.sleep(0.2)
+        return seen, rang, p.ring_back
+    seen, rang, left = asyncio.run(go(True))
+    assert len(seen) == 1 and phone.PROMISED in seen[0] and len(rang) == 1 and "المغرب" in rang[0] and not left
+    assert asyncio.run(go(False)) == ([], [], False)
+
+
+def test_what_was_done_lately_is_known_in_a_call():
+    r, *_ = make()
+    r.journal.add("answer", "رد الزنجباري", "NONE")
+    r.journal.add("memory", "حفظ معلومة", "سر")
+    r.journal.add("laptop", "نتيجة: آخر تحديث", "اترفع المغرب")
+    r.on_laptop.add(r.journal.add_task("شغل شغال"))
+    r.journal.set_task(1, "running")
+    got = r.recent()
+    assert "Still going on: شغل شغال" in got and "اترفع المغرب" in got and "NONE" not in got and "سر" not in got

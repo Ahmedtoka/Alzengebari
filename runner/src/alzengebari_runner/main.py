@@ -54,6 +54,7 @@ Yesterday's log:
 {log}"""
 STATE = {"حالتك", "الحالة", "حالتك ايه", "حالتك إيه", "انت شغال", "status"}
 SLOW_S = 45.0
+RECENT_S = 12 * 3600  # how far back a call is told about
 
 
 class Runs(Protocol):
@@ -144,7 +145,8 @@ class Runner:
         ok = await self.approvals.ask(title, detail, aloud, later)
         expired = not ok and self.approvals.expired
         # Nothing to tell them by phone: the message is enough. Other work still going on keeps its call.
-        if expired and self.phone and len(self.laptop_jobs) <= (title != START_WORK):
+        # Nor does it take away a result that is ready and was promised.
+        if expired and phone and len(self.laptop_jobs) <= (title != START_WORK) and not phone._got and not any(x is not WORK.get() for x in phone._asks):
             self.phone.ring_back = False
         self.journal.add("approval", ("وافقت: " if ok else "وقته خلص: " if expired else "اترفض: ") + title, detail)
         return ok
@@ -250,6 +252,14 @@ class Runner:
         for t in self.on_laptop:
             self.call_tasks.setdefault(t, "ring")
         return bool(self.on_laptop)
+
+    def recent(self) -> str:
+        """What they asked for lately, for a call in which they ask about it."""
+        since, out = (time.time() - RECENT_S) * 1000, [f"Still going on: {t['text'][:300]}" for t in self.journal.tasks("running") if t["id"] in self.on_laptop]
+        out += [f"Waits for the laptop to be on: {t['text'][:300]}" for t in self.journal.tasks()]
+        done = [e for e in self.journal.search(start=f"{datetime.fromtimestamp(since / 1000):%Y-%m-%d}", limit=100) if e["ts"] >= since and e["detail"].strip().strip(".") != "NONE"
+                and (e["kind"] in ("answer", "file") or e["kind"] == "laptop" and e["title"].startswith("نتيجة") or e["kind"] == "approval" and e["title"].startswith("وقته خلص"))]
+        return "\n\n".join(out + [f"At {datetime.fromtimestamp(e['ts'] / 1000):%H:%M}, {e['title'][:250]}\n{e['detail'][:900]}" for e in done[:6]])
 
     async def meeting(self, when: str, seconds: float, talk: str) -> None:
         """A meeting that was recorded in a call: kept as a file, summarised, sent, and remembered."""
@@ -847,6 +857,7 @@ async def serve(cfg: dict[str, Any]) -> None:
             if cfg.get("voice_first") != "gemini":  # its credit no longer decides whether calls work
                 w.add("الصوت", watch.voice(r.phone.key, r.phone.spare_key))
             extra.append(w.stay())
+        r.phone.recent = r.recent
         r.phone.pending, r.phone.adopt, r.phone.reads = r.pending, r.adopt, lambda: (r._outside_n, policy.reads)
         policy = Policy([Path(f) for f in cfg["folders"]], [t for t in TOOLS if t != "Bash"] if server else TOOLS)
         r.policy, policy.outside, policy.data = policy, bool(store.get_state("outside")), bool(store.get_state("data"))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +12,8 @@ from claude_agent_sdk import tool
 from fpdf import FPDF
 
 from . import files
+
+logging.getLogger("fontTools").setLevel(logging.WARNING)  # it writes hundreds of lines for each file
 
 HERE = Path(__file__).parent
 SEA, INK, QUIET, BRASS = (11, 79, 74), (24, 43, 41), (76, 101, 98), (199, 151, 62)
