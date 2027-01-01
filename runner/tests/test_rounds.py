@@ -38,7 +38,7 @@ def phoned(tmp_path):
     r.line = FakeLine()
     r.line.online = True
     p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
-    p.pending = lambda: bool(r.laptop_jobs or r.journal.tasks())
+    p.pending, p.adopt, p.reads = r.pending, r.adopt, lambda: r._outside_n
     rung = []
 
     async def ring(reason, failed=None, say="", during=None):
@@ -258,3 +258,121 @@ def test_the_list_and_the_mail_cross_the_line():
         await until(lambda: len(got) == 2)
         assert [{"name": "محمد", "match": ["m"]}] in got and any(isinstance(g, dict) and g["who"] == "محمد" for g in got)
     linked(work)
+
+
+def test_a_yes_does_not_cover_a_step_shaped_by_what_was_read_since(tmp_path, monkeypatch):
+    import agentring.voice.tools as tools
+
+    async def go():
+        r, relay, p, rung = phoned(tmp_path)
+        s, got = Call(), []
+        monkeypatch.setattr(tools, "current_session", lambda: s)
+
+        async def fn(text):
+            await asyncio.sleep(0.05)
+            got.append(await p.consent(text))
+            if len(got) == 1:
+                r.read_outside()  # the first one opened a page
+            return "x"
+        r.agent.fn = fn
+        for t in ("أول", "تاني"):
+            await p._run_task(t)
+        await until(lambda: s.notes)
+        s.says("موافق أبدأ؟")
+        await asyncio.sleep(0.15)
+        s.hears("موافق")
+        await until(lambda: len(s.notes) >= 2 and "تاني" in s.notes[-1])
+        assert got == [True]  # the second is asked about by itself
+        s.says("موافق أبدأ؟")
+        await asyncio.sleep(0.15)
+        s.hears("لأ")
+        await until(lambda: len(got) == 2)
+        assert got[1] is False
+        s.done.set()
+    asyncio.run(go())
+
+
+def test_stop_drops_what_waits_its_turn(tmp_path, monkeypatch):
+    import agentring.voice.tools as tools
+
+    async def go():
+        r, relay, p, rung = phoned(tmp_path)
+        s, ran = Call(), []
+        monkeypatch.setattr(tools, "current_session", lambda: s)
+
+        async def fn(text):
+            ran.append(text)
+            await asyncio.sleep(30)
+        r.agent.fn = fn
+        for t in ("أول", "تاني", "تالت"):
+            await p._run_task(t, True)
+        await until(lambda: ran)
+        await r._stop_all()
+        await asyncio.sleep(0.2)
+        assert ran == ["أول"] and not p.ring_back and not p._asks and not p._work and not rung
+    asyncio.run(go())
+
+
+def test_a_typed_message_does_not_use_a_yes_given_in_a_call(tmp_path):
+    async def go():
+        r, relay, p, rung = phoned(tmp_path)
+        s = p.session = Call()
+        s.says("موافق أبدأ؟")
+        await asyncio.sleep(0.01)
+        s.hears("موافق")
+        s.done.set()
+        assert await p.consent("شغل مكتوب") is None
+    asyncio.run(go())
+
+
+def test_news_that_read_the_web_marks_the_conversation(tmp_path):
+    async def go():
+        r, relay, p, rung = phoned(tmp_path)
+        r.policy = Policy([tmp_path])
+
+        async def fn(text):
+            r.policy.outside = True
+            return "من النت"
+        r.agent.fn = fn
+        await r._set_work("أخبار", True)
+        assert r.policy.outside and r.store.get_state("outside") == "1"
+    asyncio.run(go())
+
+
+def test_other_work_does_not_hold_back_a_promised_call(tmp_path, monkeypatch):
+    import agentring.voice.tools as tools
+
+    async def go():
+        r, relay, p, rung = phoned(tmp_path)
+        s = Call()
+        monkeypatch.setattr(tools, "current_session", lambda: s)
+
+        async def laptop(text, *a):
+            await asyncio.sleep(30 if text == "طويل" else 0.05)
+            return "نتيجة"
+        r.line.run = laptop
+        r.to_laptop("طويل")  # asked for in writing
+
+        async def fn(text):
+            r.to_laptop("قصير")
+            return "بدأت"
+        r.agent.fn = fn
+        await p._run_task("قصير", True)
+        s.done.set()
+        await until(lambda: rung)
+        assert "نتيجة" in rung[0][1] and len(r.on_laptop) == 1
+        assert "ring them" in await p._call_back() and r.pending()  # now they want that one too
+        await r._stop_all()
+    asyncio.run(go())
+
+
+def test_a_call_that_finds_the_line_busy_is_put_back(tmp_path):
+    async def go():
+        from test_runner import make
+        (tmp_path / "k").write_text("x")
+        r, relay, *_ = make()
+        p, back = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s"), []
+        p.busy = True
+        await p.call("x", lambda: back.append(1))
+        assert back == [1]
+    asyncio.run(go())

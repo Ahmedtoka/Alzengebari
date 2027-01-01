@@ -583,6 +583,14 @@ def test_reports_are_fixed_commands(tmp_path):
     assert not reports.load({})
 
 
+def asked_for(p):
+    """What runs here was asked for in a call."""
+    from alzengebari_runner.phone import WORK, Work
+    w = Work("x", 1.0)
+    p._asks.append(w)
+    WORK.set(w)
+
+
 def test_a_yes_to_the_question_counts_once_even_before_the_work_is_handed_over(tmp_path):
     from types import SimpleNamespace
 
@@ -597,6 +605,7 @@ def test_a_yes_to_the_question_counts_once_even_before_the_work_is_handed_over(t
         s.agent_speech += [(now - 8, "قصدك الفروع؟ موافق "), (now - 7.9, "أبدأ أدور؟")]
         before = _verdict(p._answer(s)[1]) == "yes"  # only an answer after the question counts
         s._user_speech.append((now - 5, 0, "موافق."))
+        asked_for(p)
         started = await p.consent("شوف الفروع")
         p.held = True
         p._work.add(object())
@@ -738,6 +747,7 @@ def test_a_yes_before_hanging_up_starts_the_work_after_the_call(tmp_path):
             s.done.set()
         if said:
             s._user_speech.append((now - ago + 2, 0, said))
+        asked_for(p)
         return await p.consent("شوف"), await p.consent("شغل تاني"), len(posts)
 
     assert asyncio.run(go("موافق. لأ، خلص وكلمني.")) == (True, None, 0)  # once, for one piece of work

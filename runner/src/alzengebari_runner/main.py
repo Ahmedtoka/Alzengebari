@@ -93,6 +93,8 @@ class Runner:
         self.journal = journal or Journal(":memory:")
         self.line: LaptopLine | None = None
         self.panel: Panel | None = None
+        self.call_tasks: dict[int, str] = {}  # laptop work asked for in a call or set to ring: "ring", "news", or "" to only be told on the line
+        self.on_laptop: set[int] = set()  # what the laptop is doing now
         self.policy: Policy | None = None
         self.meetings: Path | None = None
         self._sending: set[asyncio.Task[Any]] = set()
@@ -201,11 +203,15 @@ class Runner:
         w = WORK.get()
         if w:
             w.laptop = True
-        if self.phone and self.phone.ready and (call or w and w.ring):
-            self.phone.ring_back = True
-            self.phone.from_call = self.phone.from_call or call  # also rung if a step needs their yes
+        on = bool(self.line and self.line.online)
+        ready = bool(self.phone and self.phone.ready)
         tid = self.journal.add_task(request)
-        if self.line and self.line.online:
+        if self.phone and ready and call:
+            self.phone.from_call = True  # also rung if a step needs their yes
+            self.phone.ring_back = self.phone.ring_back or on
+        if call or w and (w.at or w.ring):
+            self.call_tasks[tid] = "" if not ready else "news" if w and w.ring else "ring" if call or self.phone and self.phone.ring_back else ""
+        if on:
             self._start_task(tid, request)
             return "Started on the laptop. The result goes to the user by itself. Tell them it is being worked on."
         self.journal.add("laptop", "شغل مستني اللاب توب", request)
@@ -223,9 +229,21 @@ class Runner:
 
     def _start_task(self, tid: int, request: str) -> None:
         self.journal.set_task(tid, "running")  # first: work is never started twice
+        self.on_laptop.add(tid)
         t = asyncio.create_task(self._laptop_task(tid, request))
         self.laptop_jobs.add(t)
         t.add_done_callback(self.laptop_jobs.discard)
+        t.add_done_callback(lambda _: self.on_laptop.discard(tid))
+
+    def pending(self) -> bool:
+        """Work from a call that the laptop is doing now. Other work, or work that waits for the laptop, does not hold back a promised call."""
+        return any(t in self.call_tasks for t in self.on_laptop)
+
+    def adopt(self) -> bool:
+        """They asked in a call to be rung with work that was started in writing."""
+        for t in self.on_laptop:
+            self.call_tasks.setdefault(t, "ring")
+        return bool(self.on_laptop)
 
     async def meeting(self, when: str, seconds: float, talk: str) -> None:
         """A meeting that was recorded in a call: kept as a file, summarised, sent, and remembered."""
@@ -285,8 +303,17 @@ class Runner:
             await self._give("💻 " + answer)
         except RelayError as e:
             log.error("could not send the laptop's answer: %s", e)
-        if self.phone:
-            await self.phone.tell(answer, final=len(self.laptop_jobs) <= 1 and not self.journal.tasks() and not self.phone.working)  # this one is still counted
+        self.on_laptop.discard(tid)
+        ring = self.call_tasks.pop(tid, None)
+        if not self.phone:
+            return
+        if ring is None:  # asked for in writing: said only if they happen to be on the line
+            if self.phone._live():
+                await self.phone.tell(answer, final=False)
+            return
+        if ring and not (ring == "news" and self._quiet()):
+            self.phone.ring_back = True
+        await self.phone.tell(answer, final=not self.pending() and not self.phone.working)
 
     def night(self) -> str:
         """Last night's report, for a call: asked what was done, the voice answers at once."""
@@ -364,6 +391,8 @@ class Runner:
         due = "\n".join(f"- {r['at']} {r['text']}" for r in self.journal.reminders()) or "none"
         async with self._one:
             before = self._now()
+            if self.policy:
+                self.policy.outside = True  # the log and the mail hold other people's words
             try:
                 answer, _ = await self.agent.run(BRIEF.format(know=self.know_dir, due=due, log=self.journal.day(datetime.fromtimestamp(now.timestamp() - 86400))[-8000:]), None)
             finally:
@@ -429,6 +458,8 @@ class Runner:
             j.set(c["key"], str(c["value"]))
         else:
             raise ValueError("unknown command")
+
+    _read = False  # whether the last work outside the conversation read other people's words
 
     # the free Gemini plan allows a number of calls a day, counted from midnight in California
     daily = 0  # 0: no limit
@@ -565,6 +596,8 @@ class Runner:
         while not self.jobs.empty():
             self.jobs.get_nowait()
         self._save_queue()
+        dropped = self.phone.stop() if self.phone else 0
+        self.call_tasks.clear()
         for t in list(self.laptop_jobs):
             t.cancel()
         if waiting := self.journal.tasks():
@@ -573,6 +606,8 @@ class Runner:
             await self.post(f"لغيت الشغل اللي كان مستني اللاب توب ({len(waiting)}).")
         if self.laptop_jobs:
             await self.post("وقفت الشغل اللي على اللاب توب.")
+        elif dropped:
+            await self.post(f"لغيت اللي كان مستني دوره من المكالمة ({dropped}).")
         elif not waiting and (not self.running or self.running.done()):
             await self.post("مفيش حاجة شغالة دلوقتي.")
         if self.running and not self.running.done():
@@ -630,6 +665,8 @@ class Runner:
             answer = await self.execute(text, "set", alone=True)
         finally:
             WORK.set(None)
+        if self._read:  # its answer goes into the conversation and into a call, with what other people wrote
+            self.read_outside()
         self.journal.set("notes", (self.journal.get("notes") + f"\nWork set for this time: {w.text[:500]}\nResult: {answer[:1500]}\n")[-6000:])
         self.read_data()
         await self._give(answer)
@@ -685,6 +722,8 @@ class Runner:
         """`alone`: outside the conversation, which it neither sees nor changes."""
         assert self.agent
         self.store.set_state("running", tag)
+        if w := WORK.get():
+            w.started = True
         before = self._now()
         if alone:
             if self.policy:
@@ -711,6 +750,7 @@ class Runner:
         finally:
             slow.cancel()
             if alone:
+                self._read = bool(self.policy and self.policy.outside)
                 self._back(before)
             elif self.policy:
                 if self.policy.outside:
@@ -797,7 +837,7 @@ async def serve(cfg: dict[str, Any]) -> None:
             if cfg.get("voice_first") != "gemini":  # its credit no longer decides whether calls work
                 w.add("الصوت", watch.voice(r.phone.key, r.phone.spare_key))
             extra.append(w.stay())
-        r.phone.pending = lambda: bool(r.laptop_jobs or journal.tasks())
+        r.phone.pending, r.phone.adopt, r.phone.reads = r.pending, r.adopt, lambda: (r._outside_n, policy.reads)
         policy = Policy([Path(f) for f in cfg["folders"]], [t for t in TOOLS if t != "Bash"] if server else TOOLS)
         r.policy, policy.outside, policy.data = policy, bool(store.get_state("outside")), bool(store.get_state("data"))
         r.agent = Assistant(policy, r, cfg.get("model"), "on a server that is always on" if server else "on their own Windows PC")
@@ -829,7 +869,10 @@ async def serve_laptop(cfg: dict[str, Any]) -> None:
 
     async def execute(text: str) -> str:
         if text.startswith(mind.BRAND):  # beside other work, which it neither sees nor delays
-            return await brand.Study(Path(cfg["folders"][0]) / "Research", line, cfg.get("model"), line.send_file, line.note).study(text)
+            try:
+                return await asyncio.wait_for(brand.Study(Path(cfg["folders"][0]) / "Research", line, cfg.get("model"), line.send_file, line.note).study(text), 2700)
+            except asyncio.TimeoutError:
+                return "الدراسة طولت أكتر من 45 دقيقة فوقفتها. جرّب تاني، أو ابعتلي لينك البراند علشان تبقى أسرع."
         async with one:
             policy.outside = bool(state.get_state("outside"))
             try:

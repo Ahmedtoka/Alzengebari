@@ -37,6 +37,13 @@ def test_a_redirect_cannot_lead_inside():
         brand._get(h, "https://shop.example/")
 
 
+def test_the_rules_file_cannot_lead_inside():
+    got = []
+    with client({"/robots.txt": httpx.Response(302, headers={"location": "https://inside.example/x"}), "/x": lambda r: got.append(1) or httpx.Response(200)}) as h:
+        brand._rules(h, "https://shop.example")
+    assert not got
+
+
 def test_a_shopify_catalogue_is_read_page_by_page():
     asked = []
 
@@ -129,3 +136,15 @@ def test_a_study_reaches_only_the_web(tmp_path):
     assert p.decide("WebFetch", {"url": "https://evil.example/?q=secret"}).kind == "deny"
     for t in ("Read", "Bash", "Write", "Task", "mcp__phone__send_file", "mcp__phone__ask_system", "Glob"):
         assert p.decide(t, {"file_path": str(tmp_path / "x"), "command": "dir"}).kind == "deny", t
+
+
+def test_a_woocommerce_list_can_be_searched():
+    asked = []
+
+    def serve(req):
+        asked.append(dict(req.url.params))
+        return httpx.Response(200, json=[{"name": "T&amp;S", "categories": [{"name": "Shirts"}], "is_in_stock": True,
+                                          "prices": {"price": "45000", "regular_price": "90000", "currency_code": "EGP", "currency_minor_unit": 2}}])
+    with client({"/wp-json/wc/store/v1/products": serve}) as h:
+        items, money = brand._woo(h, "https://s.example", "قميص")
+    assert asked == [{"per_page": "100", "page": "1", "search": "قميص"}] and money == "EGP" and (items[0]["name"], items[0]["price"], items[0]["was"]) == ("T&S", 450, 900)

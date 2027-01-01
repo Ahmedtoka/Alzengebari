@@ -66,6 +66,7 @@ class Longer:
         self._closed = False
         self._until = float("inf")
         self._last = 0.0  # when somebody last said something
+        self._swap = asyncio.Lock()  # what is sent during a renewal waits for the session that stays
 
     async def _open(self, b: RealtimeBackend) -> None:
         await b.connect(*self._start)
@@ -81,9 +82,14 @@ class Longer:
         await self.on.send_audio(pcm)
 
     async def send_text(self, text: str, *, respond: bool, trusted: bool = True) -> None:
-        await self.on.send_text(text, respond=respond, trusted=trusted)
+        async with self._swap:
+            await self.on.send_text(text, respond=respond, trusted=trusted)
 
     async def send_tool_results(self, results: list[ToolResult]) -> None:
+        async with self._swap:
+            await self._results(results)
+
+    async def _results(self, results: list[ToolResult]) -> None:
         mine = [r for r in results if id(r.call) in self._asked]
         if mine:
             await self.on.send_tool_results(mine)
@@ -91,8 +97,12 @@ class Longer:
             if id(r.call) not in self._asked:  # asked for in the session before
                 await self.on.send_text(f"(The result of {r.call.name}:)\n{r.output}", respond=True, trusted=False)
 
-    async def _renew(self) -> bool:
-        """The new session is ready before the old one is let go, so nothing that is said is lost."""
+    async def _renew(self, quiet: Callable[[], bool] = lambda: True) -> bool:
+        async with self._swap:
+            return await self._next(quiet)
+
+    async def _next(self, quiet: Callable[[], bool]) -> bool:
+        """The new session is ready before the old one is let go. `quiet`: nobody said anything while it was made; otherwise the old one goes on for now."""
         new, until = self.make(), self._until
         try:
             await self._open(new)
@@ -100,6 +110,11 @@ class Longer:
         except Exception as e:
             log.warning("the session could not be renewed: %s", str(e)[:200] or type(e).__name__)
             self._until = max(until, time.monotonic()) + 30  # tried again while the old one lasts
+            with contextlib.suppress(Exception):
+                await new.close()
+            return False
+        if not quiet():
+            self._until = time.monotonic() + 5
             with contextlib.suppress(Exception):
                 await new.close()
             return False
@@ -145,7 +160,7 @@ class Longer:
                             self._until = min(self._until, time.monotonic())
                         yield ev
                     now = time.monotonic()
-                    if not self._closed and now > self._until and q.empty() and now - self._last > self.QUIET_S and await self._renew():
+                    if not self._closed and now > self._until and q.empty() and now - self._last > self.QUIET_S and await self._renew(q.empty):
                         break
             finally:
                 pump.cancel()

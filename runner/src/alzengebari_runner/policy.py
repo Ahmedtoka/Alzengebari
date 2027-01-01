@@ -59,6 +59,7 @@ class Policy:
         self.reports: set[str] = set()
         self.systems: set[str] = set()
         self.desk = False
+        self.reads = 0  # times something other people wrote was read
         self.study: set[str] = set()  # a market study: these tools, the search and pages it finds, and nothing else
         # This conversation has read words that are not the user's: work it starts elsewhere or later needs a tap.
         self.outside = False

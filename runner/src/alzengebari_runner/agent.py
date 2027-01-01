@@ -163,12 +163,14 @@ class Agent:
         if data["tool_name"] in ("WebSearch", "WebFetch", "mcp__phone__search_log", "mcp__phone__find_mail", "mcp__phone__read_mail", "mcp__phone__mail_attachment", "mcp__phone__read_sheet") or (
                 data["tool_name"] == "Read" and ({"Inbox", "Meetings"} & set(Path(str(data["tool_input"].get("file_path", ""))).parts) or Path(str(data["tool_input"].get("file_path", ""))).name == "mail.md")):
             self.policy.outside = True
+            self.policy.reads += 1
         elif data["tool_name"] in ("mcp__phone__query_system", "mcp__phone__live_report", "mcp__phone__read_chat", "mcp__phone__write_chat"):
             self.policy.data = True
         elif data["tool_name"] in ("Read", "Grep", "Glob"):
             seen = json.dumps([data["tool_input"], data.get("tool_response")], ensure_ascii=False, default=str)
             if data["tool_name"] == "Grep" and re.search(r"mail\.md|Inbox|Meetings", seen):
                 self.policy.outside = True
+                self.policy.reads += 1
             elif "Know" in seen:
                 self.policy.data = True
         return {}

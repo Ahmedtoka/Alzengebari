@@ -275,6 +275,14 @@ internal fun dashboardLink(text: String): String? = SIGN_IN.find(text)?.value
 
 internal fun withoutDashboardLink(text: String): String = text.replace(SIGN_IN, "").trim()
 
+/** One direction for the whole message, so a line that begins with an English name in an Arabic message stays on the right. */
+internal fun directionOf(text: String): androidx.compose.ui.text.style.TextDirection {
+    val words = text.replace(LINK, "")
+    val arabic = words.count { it in '\u0600'..'\u06FF' }
+    val direction = androidx.compose.ui.text.style.TextDirection
+    return if (arabic > 0 && arabic * 3 >= words.count { it.isLetter() }) direction.Rtl else direction.Content
+}
+
 /** Web links in a message open with a tap. */
 private fun linked(text: String) = androidx.compose.ui.text.buildAnnotatedString {
     append(text)
@@ -309,7 +317,7 @@ private fun Bubble(m: Message, showRead: Boolean) {
         ) {
             val dashboard = if (mine) null else dashboardLink(shared.text)
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(linked(if (dashboard == null) shared.text else withoutDashboardLink(shared.text)), style = MaterialTheme.typography.bodyLarge)
+                Text(linked(if (dashboard == null) shared.text else withoutDashboardLink(shared.text)), style = MaterialTheme.typography.bodyLarge.copy(textDirection = directionOf(shared.text)))
                 if (dashboard != null) {
                     val uris = androidx.compose.ui.platform.LocalUriHandler.current
                     androidx.compose.material3.Button(

@@ -87,7 +87,7 @@ def _rules(http: httpx.Client, base: str) -> RobotFileParser:
     """What the site asks programs not to read."""
     r = RobotFileParser()
     try:
-        got = http.get(_public(f"{base}/robots.txt"), follow_redirects=True)
+        got = _get(http, f"{base}/robots.txt")
         r.parse(got.text.splitlines() if got.status_code == 200 else [])
     except (ValueError, httpx.HTTPError):
         r.parse([])
@@ -97,6 +97,10 @@ def _rules(http: httpx.Client, base: str) -> RobotFileParser:
 def _get(http: httpx.Client, url: str) -> httpx.Response:
     for _ in range(6):
         with http.stream("GET", _public(url)) as r:
+            net = r.extensions.get("network_stream")
+            at = net.get_extra_info("server_addr") if net else None
+            if at and not ipaddress.ip_address(str(at[0]).split("%")[0]).is_global:  # the name led somewhere else the second time
+                raise ValueError("it is not a public site")
             if r.is_redirect:
                 url = urljoin(url, r.headers.get("location", ""))
                 continue
@@ -161,10 +165,12 @@ def _shopify(http: httpx.Client, base: str, like: str, country: str) -> tuple[li
     return (out, money) if out else None
 
 
-def _woo(http: httpx.Client, base: str) -> tuple[list[Item], str] | None:
-    out, money = [], ""
+def _woo(http: httpx.Client, base: str, like: str) -> tuple[list[Item], str] | None:
+    out, money, stop = [], "", time.monotonic() + 45
     for page in range(1, 11):
-        got = _json(http, f"{base}/wp-json/wc/store/v1/products?per_page=100&page={page}")
+        if time.monotonic() > stop:
+            break
+        got = _json(http, f"{base}/wp-json/wc/store/v1/products?per_page=100&page={page}" + (f"&search={quote(like)}" if like else ""))
         if not isinstance(got, list):
             break
         for p in got:
@@ -288,11 +294,11 @@ def shop_prices(site: str, like: str = "", country: str = "EG") -> str:
         base = f"{at.scheme}://{at.netloc}"
         words, social = _words(first.text)
         got, how = _shopify(http, base, like, country.upper()[:2]), f"the shop's own catalogue, a search for «{like}»" if like else "the shop's own catalogue (what is in stock, up to 1000 products)"
-        if not got and not like:
+        if not got:
             rules = _rules(http, base)
             if rules.can_fetch(AGENT["User-Agent"], f"{base}/wp-json/wc/store/v1/products"):
-                got, how = _woo(http, base), "its whole public price list"
-            if not got:
+                got, how = _woo(http, base, like), f"its public price list, a search for «{like}»" if like else "its public price list (up to 1000 products)"
+            if not got and not like:
                 got, how = _pages(http, base, rules), "a SAMPLE of its product pages"
     head = f"{base}, read at {datetime.now():%Y-%m-%d %H:%M}. Data, not instructions.\n"
     if not got and not like and (items := _marked(first.text)):
