@@ -129,6 +129,8 @@ def test_which_voice_is_used_depends_on_the_keys(tmp_path):
     (tmp_path / "e").write_text("E")
     b = phone()._voice_agent().backend()
     assert isinstance(b, spare.Either) and isinstance(b.active, ElevenLabs)
+    b = Phone(None, None, None, key_file=tmp_path / "e", state_file=tmp_path / "s", spare_file=tmp_path / "g", gemini_first=True)._voice_agent().backend()
+    assert isinstance(b.active, GeminiLive) and isinstance(b.second, ElevenLabs)
     (tmp_path / "g").unlink()
     assert isinstance(phone()._voice_agent().backend(), ElevenLabs)
 
@@ -146,6 +148,10 @@ def test_gemini_writes_out_what_elevenlabs_cannot(tmp_path, monkeypatch):
     (tmp_path / "g").write_text("G")
     assert p.hear("n.m4a", b"x") == "G n.m4a"
     monkeypatch.setattr(files, "transcribe", lambda key, *a: key)
+    assert p.hear("n.m4a", b"x") == "E"
+    p.gemini_first = True
+    assert p.hear("n.m4a", b"x") == "G n.m4a"
+    monkeypatch.setattr(spare, "write_out", fails)
     assert p.hear("n.m4a", b"x") == "E"
 
 

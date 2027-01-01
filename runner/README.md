@@ -42,7 +42,8 @@ elevenlabs_voice_id = "..."   # optional, from the ElevenLabs voice library
 
 Put a Gemini API key in `gemini.txt` beside it (or name the file in `gemini_key_file`) and Gemini takes over when
 ElevenLabs cannot be used: at the start of a call, in the middle of one, and to write out voice notes and meetings.
-ElevenLabs is tried first each time. On Gemini's free tier Google may use what is said to improve its products.
+ElevenLabs is tried first each time; `voice_first = "gemini"` turns that round. `gemini_voice` is a voice's id, and `voice_style` one
+more line of instructions about how it talks. On Gemini's free tier Google may use what is said to improve its products.
 
 The key needs access to ElevenLabs Agents. The first call creates a private agent named
 "Alzengebari phone" and its tool in that account. Work asked for by voice follows the same

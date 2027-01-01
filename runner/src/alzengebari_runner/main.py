@@ -682,7 +682,8 @@ async def serve(cfg: dict[str, Any]) -> None:
             return (f"\n- دلوقتي {datetime.now():%A %Y-%m-%d %H:%M}.\nاللي تعرفه عن صاحب المكالمة:\n{journal.about_user()}{r.night()}")
         r.phone = Phone(client, r.reply, spoken, about=about, note=journal.add, voice=cfg.get("elevenlabs_voice_id"), state_file=HOME / "elevenlabs.json",
                         key_file=Path(cfg.get("elevenlabs_key_file") or HOME / "elevenlabs.txt"),
-                        spare_file=Path(cfg.get("gemini_key_file") or HOME / "gemini.txt"), spare_voice=cfg.get("gemini_voice") or "Charon")
+                        spare_file=Path(cfg.get("gemini_key_file") or HOME / "gemini.txt"), spare_voice=cfg.get("gemini_voice") or "Charon",
+                        gemini_first=cfg.get("voice_first") == "gemini", style=str(cfg.get("voice_style") or ""))
         r.meetings = r.phone.meetings = Path(cfg["folders"][0]) / "Meetings"
         r.phone.on_meeting = r.meeting
         r.know_dir = Path(cfg["folders"][0]) / "Know"
@@ -698,7 +699,8 @@ async def serve(cfg: dict[str, Any]) -> None:
             w.add("مساحة السيرفر", watch.disk(HOME))
             if cfg.get("panel_url"):
                 w.add("الداش بورد", watch.page(cfg["panel_url"], "الداش بورد"), 600)
-            w.add("الصوت", watch.voice(r.phone.key, r.phone.spare_key))
+            if cfg.get("voice_first") != "gemini":  # its credit no longer decides whether calls work
+                w.add("الصوت", watch.voice(r.phone.key, r.phone.spare_key))
             extra.append(w.stay())
         r.phone.pending = lambda: bool(r.laptop_jobs or journal.tasks())
         policy = Policy([Path(f) for f in cfg["folders"]], [t for t in TOOLS if t != "Bash"] if server else TOOLS)

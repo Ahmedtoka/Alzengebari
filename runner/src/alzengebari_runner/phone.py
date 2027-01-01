@@ -31,7 +31,7 @@ PROMPT = """أنت الزنجباري، المساعد الشخصي لصاحب �
 - لما نتيجة توصل، قول الخلاصة بس. التفاصيل بتتبعتله رسالة.
 - الساعة قولها زي ما الناس بتقولها: 4:20 «أربعة وتلت»، 4:30 «أربعة ونص»، 4:59 «خمسة إلا دقيقة». ما تقولش «أربعة وعشرين».
 - لو قال إنه هيبدأ ميتينج أو اجتماع أو عايزك تسجّل، استخدم start_meeting على طول، وبعدها قول «حاضر، بسجّل» بس (بالاسم اللي بيحبه) واسكت خالص. مش محتاجة موافقة. لما يقول «خلصنا الميتينج» المكالمة بتقفل لوحدها والملخص بيوصله رسالة.
-- لو قالك اقفل، رد بكلمتين بس («حاضر، سلام»، أو الرد اللي هو طلبه منك قبل كده) واقفل على طول بأداة end_call، حتى لو لسه فيه شغل أو سؤال مستني: هترن عليه بيه. ما تطلبش منه هو يقفل، وما تعيدش الخلاصة، وما تزودش حاجة.
+- لو قالك اقفل، رد بكلمتين بس («حاضر، سلام»، أو الرد اللي هو طلبه منك قبل كده) واقفل على طول بأداة end_call (قولك «سلام» لوحده مش بيقفل الخط: لازم تستدعي end_call في نفس الرد)، حتى لو لسه فيه شغل أو سؤال مستني: هترن عليه بيه. ما تطلبش منه هو يقفل، وما تعيدش الخلاصة، وما تزودش حاجة.
 - «اقفل إنت» ساعات بتتسمع غلط: «إيه فرنت»، «الفرينت»، «فرونت إند»، «أفل إنت»، «قفل إنت». لو سمعت حاجة زي كده بعد ما قلت النتيجة، ومالهاش علاقة بالكلام اللي قبلها، اعتبرها «اقفل» واقفل، وما تشرحش الفرونت إند."""
 
 STARTED = ("Started. The result will arrive as a note. Tell the user you are on it. If it is about their projects, files or live figures, say instead "
@@ -87,10 +87,12 @@ WRITE_AGAIN_S = (5, 45, 0)  # the whole recording is tried three times
 class Phone:
     def __init__(self, client: RelayClient, post: Callable[[str], Awaitable[str]], execute: Callable[[str], Awaitable[str]],
                  *, key_file: Path, state_file: Path, voice: str | None = None, spare_file: Path | None = None, spare_voice: str = "Charon",
+                 gemini_first: bool = False, style: str = "",
                  about: Callable[[], str] = lambda: "", note: Callable[[str, str, str], Any] = lambda *a: None):
         self.client, self.post, self.execute = client, post, execute
         self.key_file, self.state_file, self.voice = key_file, state_file, voice
         self.spare_file, self.spare_voice = spare_file, spare_voice
+        self.gemini_first, self.style = gemini_first, f"\n- {style}" if style else ""
         self.about, self.note = about, note
         self.busy = False
         self._work: set[asyncio.Task[Any]] = set()
@@ -132,11 +134,21 @@ class Phone:
         first = ElevenLabs(key, state_file=self.state_file, language="ar", voice=self.voice) if key else None
         second = GeminiLive(other, model=spare.LIVE_MODEL, voice=self.spare_voice) if other else None
         if first and second:
-            return spare.Either(first, second, lambda: self.note("call", "المكالمة اتحولت لصوت جيميناي", ""))
+            if self.gemini_first:
+                first, second = second, first
+            return spare.Either(first, second, lambda: self.note("call", f"المكالمة اتحولت لصوت {'ElevenLabs' if self.gemini_first else 'جيميناي'}", ""))
         return first or second
 
     def _hear(self, first: Callable[[str], str], second: Callable[[str], str]) -> str:
         key, other = self.key(), self.spare_key()
+        if other and self.gemini_first:
+            try:
+                return second(other)
+            except Exception as e:
+                if not key:
+                    raise
+                log.warning("Gemini could not write it out, so ElevenLabs does: %s", e)
+            return first(key)
         if key or not other:
             try:
                 return first(key or "")
@@ -167,7 +179,7 @@ class Phone:
         meet = Tool("start_meeting", "The user is starting a meeting now: from here the call only records, silently, until they say the meeting is over.",
                     self._start_meeting, {"type": "object", "properties": {}})
         extra = [meet] if self.meetings else []
-        return VoiceAgent(lambda: self._engine(key, other), PROMPT + self.about() + more, [task, back, *extra],
+        return VoiceAgent(lambda: self._engine(key, other), PROMPT + self.style + self.about() + more, [task, back, *extra],
                           prompts=Prompts(incoming=MEET_FIRST) if more == MEET_NOW else None)
 
     async def _run_task(self, request: str, call_when_done: bool = False) -> str:
