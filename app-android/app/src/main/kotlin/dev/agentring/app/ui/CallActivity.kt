@@ -271,8 +271,8 @@ class CallActivity : ComponentActivity() {
     }
 }
 
-private val Green = Color(0xFF1E9E5A)
-private val Red = Color(0xFFD93A3A)
+internal val CallGreen = Color(0xFF1E9E5A)
+internal val CallRed = Color(0xFFD93A3A)
 
 @Composable
 fun CallScreen(
@@ -303,7 +303,7 @@ fun CallScreen(
                         stringResource(R.string.call_urgent),
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.background(Red, CircleShape).padding(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier.background(CallRed, CircleShape).padding(horizontal = 14.dp, vertical = 4.dp),
                     )
                     Spacer(Modifier.height(16.dp))
                 }
@@ -328,9 +328,9 @@ fun CallScreen(
                 is CallUi.Incoming -> {
                     val quiet = stringResource(if (headsetConnected(LocalContext.current)) R.string.call_answer_headphone else R.string.call_answer_ear)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    RoundButton(R.drawable.ic_call_end, stringResource(R.string.call_decline), Red, onDecline, "call_decline")
-                    RoundButton(R.drawable.ic_call, stringResource(R.string.call_answer_with, quiet), Green, { onAnswer(false) }, "call_answer")
-                    RoundButton(R.drawable.ic_volume_up, stringResource(R.string.call_answer_with, stringResource(R.string.call_answer_speaker)), Green, { onAnswer(true) }, "call_answer_speaker")
+                    RoundButton(R.drawable.ic_call_end, stringResource(R.string.call_decline), CallRed, onDecline, "call_decline")
+                    RoundButton(R.drawable.ic_call, stringResource(R.string.call_answer_with, quiet), CallGreen, { onAnswer(false) }, "call_answer")
+                    RoundButton(R.drawable.ic_volume_up, stringResource(R.string.call_answer_with, stringResource(R.string.call_answer_speaker)), CallGreen, { onAnswer(true) }, "call_answer_speaker")
                     }
                 }
                 is CallUi.Outgoing, is CallUi.Connecting, is CallUi.Active -> {
@@ -354,7 +354,7 @@ fun CallScreen(
                         )
                     }
                     Spacer(Modifier.height(24.dp))
-                    RoundButton(R.drawable.ic_call_end, stringResource(R.string.call_hang_up), Red, onHangUp, "call_hang_up")
+                    RoundButton(R.drawable.ic_call_end, stringResource(R.string.call_hang_up), CallRed, onHangUp, "call_hang_up")
                 }
                 is CallUi.Ended -> Spacer(Modifier.height(96.dp))
             }

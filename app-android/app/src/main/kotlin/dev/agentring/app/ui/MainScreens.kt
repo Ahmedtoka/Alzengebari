@@ -36,6 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -129,11 +130,47 @@ fun MainScaffold(pairing: Pairing, openMessages: MutableState<Boolean>) {
             }
         },
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            when (tab) {
-                Tab.HOME -> HomeScreen(pairing) { tab = Tab.MESSAGES }
-                Tab.MESSAGES -> MessagesScreen(pairing)
-                Tab.SETTINGS -> SettingsScreen(pairing)
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            val call by Graph.calls.state.collectAsStateWithLifecycle()
+            (call as? CallUi.Incoming)?.let { RingingBar(it) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (tab) {
+                    Tab.HOME -> HomeScreen(pairing) { tab = Tab.MESSAGES }
+                    Tab.MESSAGES -> MessagesScreen(pairing)
+                    Tab.SETTINGS -> SettingsScreen(pairing)
+                }
+            }
+        }
+    }
+}
+
+/** Android can hide the ringing notice while the app is open, so a call can always be answered from inside the app too. */
+@Composable
+private fun RingingBar(call: CallUi.Incoming) {
+    val ctx = LocalContext.current
+    fun answer(speaker: Boolean) = ctx.startActivity(CallActivity.answerIntent(ctx, call.info.callId, speaker))
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().testTag("ringing_bar")) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column {
+                Text(stringResource(R.string.call_incoming), style = MaterialTheme.typography.titleMedium)
+                if (call.info.reason.isNotBlank()) {
+                    Text(call.info.reason, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = Graph.calls::decline,
+                    colors = ButtonDefaults.buttonColors(containerColor = CallRed, contentColor = Color.White),
+                    modifier = Modifier.weight(1f).testTag("ringing_decline"),
+                ) { Text(stringResource(R.string.call_decline), maxLines = 1) }
+                OutlinedButton(onClick = { answer(false) }, modifier = Modifier.weight(1f).testTag("ringing_phone")) {
+                    Text(stringResource(R.string.call_answer_ear).replaceFirstChar { it.uppercase() }, maxLines = 1)
+                }
+                Button(
+                    onClick = { answer(true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = CallGreen, contentColor = Color.White),
+                    modifier = Modifier.weight(1f).testTag("ringing_answer"),
+                ) { Text(stringResource(R.string.call_answer), maxLines = 1) }
             }
         }
     }
