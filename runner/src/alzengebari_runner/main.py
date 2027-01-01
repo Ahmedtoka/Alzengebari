@@ -23,7 +23,7 @@ from agentring.relay_client import RelayClient, RelayError  # noqa: E402
 from agentring.store import Store  # noqa: E402
 from agentring.sync import FatalSyncError, catch_up, run_ws  # noqa: E402
 
-from . import chats, desk, files, keep, watch, mind, reports, sheets  # noqa: E402
+from . import brand, chats, desk, files, keep, watch, mind, reports, sheets  # noqa: E402
 from .agent import Agent  # noqa: E402
 from .approvals import CARD, Approvals  # noqa: E402
 from .journal import Journal  # noqa: E402
@@ -828,6 +828,8 @@ async def serve_laptop(cfg: dict[str, Any]) -> None:
     state, one = Store(HOME / "laptop.db"), asyncio.Lock()
 
     async def execute(text: str) -> str:
+        if text.startswith(mind.BRAND):  # beside other work, which it neither sees nor delays
+            return await brand.Study(Path(cfg["folders"][0]) / "Research", line, cfg.get("model"), line.send_file, line.note).study(text)
         async with one:
             policy.outside = bool(state.get_state("outside"))
             try:

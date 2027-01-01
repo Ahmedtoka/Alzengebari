@@ -101,8 +101,23 @@ def show(out: str) -> str:
     return t[:LIMIT] + ("\n(cut: there are more rows. Add up or filter in the query instead of reading them all.)" if more else "")
 
 
+AGAIN_S = 4
+
+
 async def ask(s: System, ssh: tuple[str, ...], sql: str) -> str:
     query = check(sql, s.kind)
+    try:
+        return await _once(s, ssh, query)
+    except ConnectionError:  # the line, not the question: nothing was read
+        log.info("a system was not reached; trying once more")
+        await asyncio.sleep(AGAIN_S)
+    try:
+        return await _once(s, ssh, query)
+    except ConnectionError as e:
+        raise ValueError("the system could not be reached, twice. It is the connection, not the question: try again in a few minutes") from e
+
+
+async def _once(s: System, ssh: tuple[str, ...], query: str) -> str:
     p = await asyncio.create_subprocess_exec(*ssh, remote(s), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
         out, err = await asyncio.wait_for(p.communicate((f"SET SESSION max_statement_time={QUERY_S};\n{query};\n" if s.kind == "mysql" else query).encode()), WAIT_S)
@@ -114,6 +129,8 @@ async def ask(s: System, ssh: tuple[str, ...], sql: str) -> str:
         why = clean(err.decode("utf-8", "replace"), 2000)
         found = re.search(r"(ERROR \d+.*|SQLSTATE.*)", why)
         log.warning("a question to a system failed: %s", why[-300:])
+        if p.returncode == 255 and not found:  # ssh itself
+            raise ConnectionError
         raise ValueError(found[0][:300] if found else "the system could not be reached")
     return show(out.decode("utf-8", "replace"))
 

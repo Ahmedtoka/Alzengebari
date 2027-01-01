@@ -1,4 +1,5 @@
 import asyncio
+import socket
 import base64
 import json
 import time
@@ -89,11 +90,14 @@ class Host:
 def linked(work, host=None):
     """Runs `work(line, laptop, host)` with both ends joined over a real local socket."""
     async def go():
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
         h, seen = host or Host(), []
         line = LaptopLine(h, TOKEN, seen.append)
-        s = asyncio.create_task(line.listen("127.0.0.1", 18791))
+        s = asyncio.create_task(line.listen("127.0.0.1", port))
         await asyncio.sleep(0.1)
-        lap = Laptop("ws://127.0.0.1:18791/laptop", TOKEN, ["C:/p"], None)
+        lap = Laptop(f"ws://127.0.0.1:{port}/laptop", TOKEN, ["C:/p"], None)
         c = asyncio.create_task(lap.stay())
         await until(lambda: line.folders)
         try:

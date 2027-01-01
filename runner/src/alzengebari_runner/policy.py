@@ -59,6 +59,7 @@ class Policy:
         self.reports: set[str] = set()
         self.systems: set[str] = set()
         self.desk = False
+        self.study: set[str] = set()  # a market study: these tools, the search and pages it finds, and nothing else
         # This conversation has read words that are not the user's: work it starts elsewhere or later needs a tap.
         self.outside = False
         # Milder: it has read figures or notes from the user's own systems, where names were typed by others.
@@ -109,6 +110,9 @@ class Policy:
         return any(part.startswith(".") for part in p.relative_to(root).parts)
 
     def decide(self, tool: str, args: dict[str, Any]) -> Decision:
+        if self.study:  # nobody is asked while it runs
+            ok = tool == "WebSearch" or tool in self.study or tool == "WebFetch" and str(args.get("url", "")).rstrip("/").split("#")[0] in self.known_urls
+            return Decision("allow") if ok else Decision("deny", detail="only pages the search found or the request named can be opened" if tool == "WebFetch" else f"{tool} is not available here")
         if tool in MIND:
             return self._mind(tool.removeprefix("mcp__phone__"), args) if self.outside or (self.data and tool not in (f"mcp__phone__{LAPTOP}", "mcp__phone__research_brand")) else Decision("allow")
         if tool in TOOLS and tool not in self.tools:

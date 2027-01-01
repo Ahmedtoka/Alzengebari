@@ -422,3 +422,36 @@ def test_the_meeting_button_opens_without_a_greeting(tmp_path):
     first = p._voice_agent(phone.MEET_NOW).prompts.incoming.format(names="x", reason="meeting")
     assert "بسجّل" in first and "greet them" not in first
     assert "greet them" in p._voice_agent().prompts.incoming
+
+
+def test_a_system_is_tried_again_only_when_the_line_failed(monkeypatch):
+    import asyncio
+
+    import pytest
+
+    from alzengebari_runner import systems
+    ends = []
+
+    class P:
+        def __init__(self, code, out, err):
+            self.returncode, self.both = code, (out, err)
+
+        async def communicate(self, x):
+            return self.both
+
+    async def start(*a, **k):
+        return P(*ends.pop(0))
+    monkeypatch.setattr(systems.asyncio, "create_subprocess_exec", start)
+    monkeypatch.setattr(systems, "AGAIN_S", 0)
+    monkeypatch.setattr(systems, "remote", lambda s: "x")
+    ask = lambda: asyncio.run(systems.ask(systems.System("a", "b", "mysql"), ("ssh",), "SELECT 1"))  # noqa: E731
+    lost = (255, b"", b"ssh: connect to host x port 22: Connection timed out")
+    ends[:] = [lost, (0, b"n\n7\n", b"")]
+    assert "7" in ask()
+    ends[:] = [lost, lost]
+    with pytest.raises(ValueError, match="twice"):
+        ask()
+    ends[:] = [(1, b"", b"ERROR 1146 (42S02): no such table"), (0, b"n\n7\n", b"")]
+    with pytest.raises(ValueError, match="1146"):
+        ask()
+    assert len(ends) == 1

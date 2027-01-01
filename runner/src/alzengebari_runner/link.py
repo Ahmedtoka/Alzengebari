@@ -26,6 +26,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from . import files
+from .mind import BRAND
 
 log = logging.getLogger("alzengebari.link")
 MAX_FRAME = 40 * 1024 * 1024
@@ -287,7 +288,7 @@ class Laptop:
         except Exception as e:
             log.exception("work failed")
             answer = f"حصلت مشكلة على اللاب توب وما كملتش ({type(e).__name__})."
-        self._outbox[rid] = json.dumps({"type": "done", "id": rid, "answer": answer, "outside": self.outside()})
+        self._outbox[rid] = json.dumps({"type": "done", "id": rid, "answer": answer, "outside": self.outside() or text.startswith(BRAND)})
         try:
             if self.ws:
                 await self.ws.send(self._outbox[rid])

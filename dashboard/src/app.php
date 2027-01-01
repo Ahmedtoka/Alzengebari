@@ -182,7 +182,7 @@ function read_log(array $in): array
 function command(array $in): array
 {
     $types = ['ask' => ['text'], 'stop' => [], 'call' => ['text'], 'remember' => ['text'], 'forget' => ['target'],
-        'remind' => ['at', 'text', 'how', 'repeat'], 'cancel_reminder' => ['target'], 'cancel_task' => ['target'], 'setting' => ['key', 'value']];
+        'remind' => ['at', 'text', 'how', 'repeat', 'hours'], 'cancel_reminder' => ['target'], 'cancel_task' => ['target'], 'setting' => ['key', 'value']];
     $type = $in['type'] ?? '';
     if (!is_string($type) || !isset($types[$type])) {
         throw new Stop(422, 'unknown');
