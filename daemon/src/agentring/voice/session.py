@@ -253,6 +253,10 @@ class CallSession:
         when the text comes from outside the session (another program's output)."""
         self._notes.put_nowait((text, respond, trusted))
 
+    def play(self, pcm: bytes, rate: int = 24_000) -> None:
+        """Play sound that is already made (PCM16 mono) to everyone on the call, also after `listen_only`."""
+        self.output += Resampler(rate, PLAY_RATE)(pcm)
+
     def hang_up(self) -> None:
         """End the call after the model finishes what it is saying."""
         self._hangup_at = self._hangup_at or time.time()

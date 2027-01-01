@@ -325,7 +325,7 @@ def test_spoken_work_waits_its_turn_and_reports_back(tmp_path):
         w = asyncio.create_task(r.work())
         say("typed")
         await until(lambda: order)
-        assert (await p._run_task("spoken")).startswith("Started")
+        assert (await p._run_task("spoken")).startswith("Received")
         await until(lambda: len(relay.sent) == 2)
         assert order == ["start typed", "end typed", "start spoken", "end spoken"] and relay.sent[1] == "done spoken"
         w.cancel()

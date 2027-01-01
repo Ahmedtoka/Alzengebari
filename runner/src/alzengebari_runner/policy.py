@@ -32,6 +32,7 @@ LAST_CHAT = "mcp__phone__last_chat"
 CHATS = ("mcp__phone__recent_projects", "mcp__phone__find_chats", "mcp__phone__read_chat")
 # On the user's own computer (desk.py). None of these can send, delete or change anything of theirs.
 READS = {f"mcp__phone__{n}" for n in ("find_mail", "read_mail", "mail_attachment", "find_sheets", "open_chat")}
+MAKE_PDF = "mcp__phone__make_pdf"
 QUERY, READ_SHEET, MAKE_SHEET, WRITE_CHAT, WORK_IN_COPY = (f"mcp__phone__{n}" for n in ("query_system", "read_sheet", "make_sheet", "write_chat", "work_in_copy"))
 START_WORK = "يبدأ شغل على اللاب توب"  # the one step the user can also approve aloud in a call
 REPORT = "mcp__phone__live_report"
@@ -135,7 +136,7 @@ class Policy:
             return self._ask("يشغّل أمر على اللاب توب", f"{why}\n\nالأمر بالظبط:\n{command}" if why and command.strip() else command)
         if tool == REPORT:  # a fixed command the owner wrote down on this computer
             return Decision("allow") if args.get("name") in self.reports else Decision("deny", detail="no such report")
-        if tool == MAKE_SHEET:  # a new file in the assistant's own folder
+        if tool in (MAKE_SHEET, MAKE_PDF):  # a new file in the assistant's own folder
             return Decision("allow")
         if tool == QUERY:
             if args.get("system") not in self.systems:

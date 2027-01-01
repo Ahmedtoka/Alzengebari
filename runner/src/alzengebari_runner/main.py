@@ -135,13 +135,13 @@ class Runner:
 
     async def ask(self, title: str, detail: str) -> bool:
         aloud = None
-        if self.phone and title == START_WORK and self.phone.session is not None:
-            phone = self.phone
+        phone = self.phone
+        if phone and title == START_WORK and phone.session is not None:
             aloud = lambda: phone.consent(detail)  # noqa: E731
-        elif self.phone:
-            phone = self.phone
+        elif phone:
             aloud = lambda: phone.ask_step(title, detail)  # noqa: E731
-        ok = await self.approvals.ask(title, detail, aloud)
+        later = (lambda: phone.later(title, detail, title == START_WORK)) if self.phone else None
+        ok = await self.approvals.ask(title, detail, aloud, later)
         expired = not ok and self.approvals.expired
         # Nothing to tell them by phone: the message is enough. Other work still going on keeps its call.
         if expired and self.phone and len(self.laptop_jobs) <= (title != START_WORK):

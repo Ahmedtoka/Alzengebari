@@ -7,8 +7,10 @@ requires-python = ">=3.11"
 dependencies = [
     "agentring[voice]",
     "claude-agent-sdk>=0.2.205,<0.3",
+    "fpdf2>=2.8,<3",
     "openpyxl>=3.1,<4",
     "tzdata>=2026.6",
+    "uharfbuzz>=0.50",
 ]
 
 [project.scripts]

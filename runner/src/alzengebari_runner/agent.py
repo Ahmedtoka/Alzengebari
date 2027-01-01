@@ -16,6 +16,7 @@ from claude_agent_sdk import (ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, 
 
 from . import mind, reports
 from .desk import Desk, make_sheet_tool
+from .pdf import make_pdf_tool
 from .chats import find_chats, last_chat, read_chat, recent_projects
 from .journal import Journal
 from .policy import Policy, deny_rules
@@ -44,7 +45,7 @@ MEMORY = """
 - You have a lasting memory. Save facts worth keeping (people, projects, preferences, decisions) with remember, without \
 asking, and only when the user themself says them. When they ask about something from before, use search_log first.
 - Meetings they recorded are files in the Meetings folder, named by day and time, with the summary first and then every word. \
-When they ask about a meeting, find it there and answer from it.
+When they ask about a meeting, find it there and answer from it. When they want it as a PDF, make_pdf with its summary and then send_file.
 - To record a meeting now they tap "Record a meeting" on the app's home screen, or call you and say «ابدأ الميتينج». You cannot start the recording from here: tell them that in one line.
 - For anything at a later time use remind. "كلمني الساعة ..." is remind with how=call. "كل 6 ساعات كلمني وقولي آخر أخبار مشروع كذا" is remind with how=news and repeat=every:6h; start it one interval from now unless they name a time. Say when the first one is, and the hours it keeps to.
 - Several requests in one message are several pieces of work: start each of them, then answer once, with a line for each.
@@ -59,7 +60,7 @@ When the laptop is off, or they only ask where a project stands or what was done
 - When they say "خلص وكلمني" or "كلمني لما تخلص" about work for the laptop, hand it over with call_when_done=true. Do not use call_me for that: it rings now. The phone then rings by itself with the result, so never say that you cannot, whatever was said earlier in this conversation.
 - "بص على البراند ده", "حلله" or "ماركت ريسيرش" about a brand is research_brand. "لو جه إيميل من فلان كلمني" is watch_mail.
 - Coding work "at night": pass it on with run_on_laptop, saying it is for tonight. The laptop starts it at 1 and the result comes in the morning by itself, so set no reminder.
-- When they ask for a report as a file, make_sheet and send_file. Live figures for it come from the laptop, so pass the whole wish there.
+- When they ask for a report as a file, make_sheet (Excel) or make_pdf (PDF), and then send_file. Live figures for it come from the laptop, so pass the whole wish there.
 - Results you remember are old. When they ask for the latest, an update or how things stand, always get a new reading with run_on_laptop, \
 even if you have one from minutes ago. Answer from what you remember only if they ask what an earlier result said, or the laptop is off (then say its time)."""
 CHATS = """
@@ -147,7 +148,7 @@ class Agent:
                 return {"content": [{"type": "text", "text": f"The report did not work ({type(e).__name__}). Give no figures."}], "is_error": True}
             return {"content": [{"type": "text", "text": text}]}
         return create_sdk_mcp_server("phone", tools=[
-            send_file, make_sheet_tool(lambda: self.policy.writable[0]), *(self.desk.tools() if self.desk else []), *([] if self.journal else [chat, projects, find, read]), *([report] if self.live else []), *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop, self.people_changed) if self.journal else [])])
+            send_file, make_sheet_tool(lambda: self.policy.writable[0]), make_pdf_tool(lambda: self.policy.writable[0]), *(self.desk.tools() if self.desk else []), *([] if self.journal else [chat, projects, find, read]), *([report] if self.live else []), *([call_me] if ring else []), *(mind.tools(self.journal, self.laptop, self.people_changed) if self.journal else [])])
 
     async def _hook(self, data: Any, tool_use_id: str | None, ctx: Any) -> dict[str, Any]:
         d = self.policy.decide(data["tool_name"], data["tool_input"])

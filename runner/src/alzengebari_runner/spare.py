@@ -267,6 +267,30 @@ class Either:
         await self.active.close()
 
 
+SPEAK_MODELS = ("gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts")
+
+
+def slug(voice: str) -> str:
+    return "".join(c if c.isalnum() else "-" for c in voice)[:40]
+
+
+def speak(key: str, text: str, voice: str, *, transport: httpx.BaseTransport | None = None) -> bytes:
+    """A short sentence as sound (PCM16 mono, 24 kHz). A voice the speaking models do not have falls back to a plain one."""
+    why = ""
+    with httpx.Client(timeout=40, transport=transport) as http:
+        for name in dict.fromkeys((voice, "Sulafat")):
+            for model in SPEAK_MODELS:
+                r = http.post(f"{API}/models/{model}:generateContent", headers={"x-goog-api-key": key}, json={
+                    "contents": [{"role": "user", "parts": [{"text": f"قولي بالمصري وبهدوء: {text}"}]}],
+                    "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": name}}}}})
+                if r.status_code == 200:
+                    parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}]
+                    if data := (parts[0].get("inlineData") or {}).get("data"):
+                        return base64.b64decode(data)
+                why = f"HTTP {r.status_code}"
+    raise RuntimeError(f"speech failed: {why}")
+
+
 def write_out(key: str, name: str, data: bytes, *, speakers: bool = False, transport: httpx.BaseTransport | None = None) -> str:
     kind = mimetypes.guess_type(name)[0] or "audio/ogg"
     body = {"contents": [{"role": "user", "parts": [

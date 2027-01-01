@@ -1,0 +1,156 @@
+"""What must not get lost in a call: a yes, a request, and the end of a meeting."""
+import asyncio
+import time
+from types import SimpleNamespace
+
+import numpy as np
+
+from alzengebari_runner import meeting, pdf, phone
+from alzengebari_runner.phone import Phone
+from alzengebari_runner.policy import START_WORK
+from test_runner import make, until
+
+
+def line(**more):
+    s = SimpleNamespace(done=asyncio.Event(), transcript=[], partial={"agent": "", "user": ""}, _user_speech=[], agent_speech=[], notes=[], **more)
+    s.notify = lambda text, **k: s.notes.append(text)
+    return s
+
+
+def test_a_question_that_runs_over_the_waiting_time_still_counts(tmp_path, monkeypatch):
+    monkeypatch.setattr(phone, "ASK_WITHIN", 0.4)
+
+    async def go():
+        p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        s = p.session = line()
+        later = asyncio.get_running_loop().call_later
+        later(0.3, lambda: s.agent_speech.append((time.time(), "هبص على المشروع. موافق ")))
+        later(0.6, lambda: s.agent_speech.append((time.time(), "ابدأ؟")))  # spelled its own way, after the time was up
+        later(0.9, lambda: s._user_speech.append((time.time(), 0, "موافق")))
+        return await asyncio.wait_for(p.consent("شوف الفروع"), 5)
+    assert asyncio.run(go()) is True
+
+
+def test_a_yes_counts_while_the_card_is_up_and_hanging_up_rings(tmp_path, monkeypatch):
+    monkeypatch.setattr(phone, "ASK_WITHIN", 0.05)
+
+    async def go(says):
+        r, relay, store, say = make()
+        p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        s = p.session = line()
+        p.from_call = True
+        rung = []
+
+        async def ring_again(what):
+            rung.append(what)
+            return True
+        p._ask_again = ring_again
+        w = phone.Work("شوف الفروع", time.time())
+        p._asks.append(w)
+        phone.WORK.set(w)
+        t = asyncio.create_task(r.ask(START_WORK, "شوف الفروع"))
+        await until(lambda: any("🔐" in m for m in relay.sent))  # the voice never asked: a card is up
+        assert not t.done()
+        if says:
+            s.agent_speech.append((time.time(), "موافق أبدأ؟"))
+            await asyncio.sleep(0.05)
+            s._user_speech.append((time.time(), 0, "موافق"))
+        else:
+            s.done.set()
+        return await asyncio.wait_for(t, 5), rung
+    assert asyncio.run(go(True)) == (True, [])
+    ok, rung = asyncio.run(go(False))
+    assert ok and rung == ["شوف الفروع"]
+
+
+def test_a_request_the_voice_forgot_is_done_after_the_call(tmp_path):
+    async def go(answer):
+        seen = []
+
+        async def claude(t):
+            seen.append(t)
+            return answer
+        r, relay, store, say = make(claude)
+        p = r.phone = Phone(relay, r.reply, r.execute, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        p.handed = ["آخر أخبار المشروع"]
+        said = [("user", "ابعتلي ملخص الميتينج ملف PDF وبعدين قولي آخر أخبار المشروع وكلمني لما تخلص"), ("agent", "حاضر")]
+        p._check(said)
+        await until(lambda: seen)
+        await asyncio.sleep(0.1)
+        p._check([("user", "خلاص شكرا"), ("agent", "مع السلامة")])
+        p._recorded = True
+        p._check(said)
+        await asyncio.sleep(0.1)
+        assert len(seen) == 1 and "- آخر أخبار المشروع" in seen[0] and "إنت: ابعتلي ملخص" in seen[0]
+        return relay.sent
+    assert asyncio.run(go("NONE")) == []
+    assert asyncio.run(go("ده طلب قلته")) == ["ده طلب قلته"]
+
+
+def test_work_is_never_said_to_have_begun_while_it_waits_for_a_yes(tmp_path):
+    async def go():
+        async def slow(t):
+            return t
+        p = Phone(None, lambda t: asyncio.sleep(0), slow, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        s = p.session = line()
+        s.agent_speech.append((time.time() - 2, "موافق أبدأ؟"))
+        s._user_speech.append((time.time() - 1, 0, "موافق"))
+        p.held = True  # that yes was for other work
+        return await p._run_task("حاجة تانية")
+    got = asyncio.run(go())
+    assert got.startswith("Received") and "never say it has begun" in got
+
+
+def test_closing_a_meeting_is_asked_first(tmp_path, monkeypatch):
+    loud = (np.sin(np.arange(16000 * 2) / 5) * 8000).astype(np.int16).tobytes()
+    quiet = b"\0" * 32000 * 2
+    monkeypatch.setattr(phone.spare, "speak", lambda key, text, voice: b"\1\0" * 2400)
+
+    async def go(words):
+        p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s", spare_file=tmp_path / "g")
+        (tmp_path / "g").write_text("x")
+        p.meetings = tmp_path / "Meetings"
+        left, played = list(words), []
+        p.hear = lambda *a: left.pop(0)
+        s = line(ended="")
+        s.play = played.append
+
+        async def listen_only(sink):
+            s.sink = sink
+        s.listen_only = listen_only
+        s.finish = lambda why: (setattr(s, "ended", why), s.done.set())
+
+        async def written(*a):
+            pass
+        p.write_out = written
+        t = asyncio.create_task(p._record(s, meeting.Recorder(p.meetings)))
+        await asyncio.sleep(0.05)
+        for _ in words:
+            n = len(left)
+            for part in (loud, quiet):
+                for i in range(0, len(part), 1280):
+                    s.sink(part[i:i + 1280])
+            await until(lambda: len(left) < n)  # noqa: B023
+            await asyncio.sleep(0.05)
+        s.done.set()
+        await t
+        return s.ended, len(played)
+    assert asyncio.run(go(["عايزين نفتح فرع", "اقفل يا زنجباري", "آه"])) == ("meeting_over", 1)
+    assert asyncio.run(go(["infla Zyngaberry", "لأ لسه", "آه تمام"])) == ("", 1)  # a later yes to somebody else closes nothing
+    assert asyncio.run(go(["المحل هيقفل بدري", "آه"])) == ("", 0)
+
+
+def test_hearing_that_they_may_want_to_close():
+    for said in ("اقفل يا زنجباري", "وخلاص ممكن نقفل يعني Zyngaberry.", "كده إحنا خلصنا الـ meeting وتقدر نقفل الـ meeting دلوقتي."):
+        assert meeting.may_be_over(said), said
+    for said in ("الزنجباري ده هيقفل المحل", "هنقفل الحساب مع المورد", "متأكد إنك عايزني أقفل؟"):
+        assert not meeting.may_be_over(said), said
+    assert meeting.closes("متأكد إنك عايزني أقفل؟") is None  # our own voice from their speaker
+    assert meeting.closes("متأكد إنك عايزني أقفل؟ آه خلاص مفيش مشكلة") and meeting.closes("لأ كمل") is False
+
+
+def test_a_text_becomes_a_pdf(tmp_path):
+    p = tmp_path / "Reports" / "a.pdf"
+    pdf.make(p, "ملخص", "## الأرقام\n- إجمالي 13,864 order\n1. نراجع\nPlain line\n" + "كلام طويل " * 900)
+    data = p.read_bytes()
+    assert data.startswith(b"%PDF") and data.count(b"/Type /Page\n") > 1

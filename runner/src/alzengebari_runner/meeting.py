@@ -22,6 +22,36 @@ _OVER = re.compile(r"(?:^|\s)(?:خلصنا|خلص|خلصت|انتهينا|انت
                    r"(?:\s+(?:يا\s+\S+|خلاص|كده|شكرا|شكرًا|دلوقتي|بقى|بقي))*\s*$", re.I)
 
 
+_NAME = r"(?:ال)?(?:زنج|زنك|زكج|زنغ|زنق)\w*|z[aei]n?[gjy]\w*|zyng\w*|zanz\w*"
+_CLOSE = r"(?:[ونه]*ن?[أإا]?قفل(?:ي|ها|ه|وا)?|infla|[إا]?نفل|نهي|[أإا]نهي|خلصنا|خلاص)"
+# «اقفل يا زنجباري», also as it gets misheard. Looser than `is_over`, as it is only asked about.
+_ASKS = re.compile(rf"(?<!\w){_CLOSE}(?!\w)(?:\W+\w+){{0,4}}?\W+(?:{_NAME})(?!\w)|(?<!\w)(?:{_NAME})\W+(?:\w+\W+){{0,2}}?{_CLOSE}(?!\w)", re.I)
+_ENDED = re.compile(r"(?<!\w)(?:إحنا |احنا |كده )*خلصنا\s+(?:الـ*\s*|the\s+)?(?:ميت\w*نج|اجتماع|تسجيل|meeting)\b.{0,40}\bنقفل", re.I)
+_YES = re.compile(r"(?<!\w)(?:آه|اه|أه|أيوه|ايوه|أيوة|ايوة|أيوا|ايوا|أكيد|اكيد|تمام|متأكد|متاكد|اقفل|إقفل|أقفل|اقفلي|yes|yeah|ok|okay|أوكيه|اوكيه|اوكي)(?!\w)", re.I)
+_NO = re.compile(r"(?<!\w)(?:لأ|لا|لسه|لسة|استنى|استني|مش|كمل|كمّل|سيب|no|wait)(?!\w)|ما\s*تقفل", re.I)
+_OURS = re.compile(r"مت[أا]كد\w*\W+(?:\w+\W+){0,2}?(?:عايز|عاوز)\w*(?:\W+(?:[إا]ني\W+)?\w+)?")  # our own question, heard back from the phone's speaker
+
+
+def may_be_over(said: str) -> bool:
+    said = _OURS.sub(" ", said)
+    return bool(_ASKS.search(said) or _ENDED.search(said))
+
+
+def closes(said: str) -> bool | None:
+    """Their answer to whether the meeting should be closed. None: it was not an answer."""
+    said = _OURS.sub(" ", said)
+    if len(said.split()) > 12:
+        return None
+    return False if _NO.search(said) else True if _YES.search(said) else None
+
+
+def tones() -> bytes:
+    """Two short beeps, at the voices' 24 kHz."""
+    t = np.arange(int(24_000 * 0.18)) / 24_000
+    beep = lambda f: np.round(np.sin(2 * np.pi * f * t) * np.minimum(1, np.minimum(t, t[::-1]) * 100) * 9000).astype(np.int16).tobytes()  # noqa: E731
+    return beep(660) + bytes(4800) + beep(880)
+
+
 def is_over(said: str) -> bool:
     for sentence in re.split(r"[.!?؟،,\n]", said):
         if len(sentence.split()) <= 7 and _OVER.search(sentence.strip()):
@@ -65,7 +95,8 @@ class Recorder:
         self._quiet = 0.0
         self._floor = float(LOUD)
         self._spoke = False
-        self._ready: list[bytes] = []
+        self._ready: list[tuple[bytes, float]] = []
+        self.at = 0.0  # where in the recording the piece last taken ended
 
     def feed(self, pcm: bytes) -> None:
         if not pcm or self._f.closed:
@@ -85,17 +116,20 @@ class Recorder:
             self._quiet += length
         long = len(self._piece) / 2 / RATE
         if self._spoke and ((self._quiet >= PAUSE_S and long >= MIN_S) or long >= LONGEST_S):
-            self._ready.append(bytes(self._piece))
+            self._ready.append((bytes(self._piece), self.seconds))
             self._piece.clear()
             self._spoke, self._quiet = False, 0.0
         elif not self._spoke and long > 1:
             del self._piece[: -RATE]  # keep half a second of the silence before the next words
 
     def piece(self) -> bytes | None:
-        return self._ready.pop(0) if self._ready else None
+        if not self._ready:
+            return None
+        pcm, self.at = self._ready.pop(0)
+        return pcm
 
     def close(self) -> None:
         if self._piece and self._spoke:
-            self._ready.append(bytes(self._piece))
+            self._ready.append((bytes(self._piece), self.seconds))
             self._piece.clear()
         self._f.close()
