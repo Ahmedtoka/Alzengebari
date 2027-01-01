@@ -306,3 +306,27 @@ def test_the_brief_of_today_and_what_is_new_are_told_at_once(tmp_path):
     got = asyncio.run(p._today())
     assert "مبيعات امبارح" in got and "مش البريف" not in got
     assert "بريف النهارده" in asyncio.run(p._updates())
+
+
+def test_the_line_stays_open_for_an_answer_to_a_question_asked_while_hanging_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(phone, "REPLY_S", 1.5)
+
+    async def go(answers, held=True):
+        p = Phone(None, None, None, key_file=tmp_path / "k", state_file=tmp_path / "s")
+        p.held = held
+        start = time.time()
+        s = line(_hangup_at=start)
+        s.agent_speech.append((start, "هفتح الإيميل. موافق أبدأ؟ مع السلامة"))
+        t = asyncio.create_task(p._hang_up(SimpleNamespace(session=s)))
+        await asyncio.sleep(0.7)
+        if answers:
+            s._user_speech.append((time.time(), 0, "موافق"))
+        await asyncio.sleep(1.8)
+        s.done.set()
+        await t
+        return s._hangup_at - start, len(s.notes)
+
+    async def all_of():
+        return await asyncio.gather(go(True), go(False), go(False, held=False))
+    (answered, a), (silent, b), (other, c) = asyncio.run(all_of())
+    assert 0.2 < answered < 0.9 and 1 < silent < 1.6 and other == 0 and a == b == c == 0

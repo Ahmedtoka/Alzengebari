@@ -131,6 +131,8 @@ MISSED = "\n- فيه نتيجة كنت هتكلمه بيها ولسه ما سم�
 # How they say that the call is over, as it is written down, with what is often misheard for it.
 _OVER = re.compile(r"(?<!\w)(?:خلا?ص(?:ه|هم)?\s+(?:كله\s+|كده\s+)?(?:و|ه|وه)?كلم(?:ني|ه)|(?:المفروض\s+)?(?:ا|إ|ت)?قفل(?:ي)?\s*(?:إنت|انت|السكة|بقى|بقي|خلاص)|المفروض\s+تقفل|(?:ا|إ)قفل)(?!\w)")
 OVER_S = 6  # seconds for the voice to hang up by itself
+REPLY_S = 8  # seconds the line stays open for their answer, when the voice asked and hung up in one breath
+ASK_FIRST = "(They asked to end the call, but the work still needs their yes. Ask only «موافق أبدأ؟», and after they answer say «حاضر، سلام» and call end_call. No other words.)"
 HANG_UP = ("(They asked to end the call: «{said}». «خلص وكلمني» is often misheard as «خلاص هكلمه». {work}Say only «حاضر، سلام» and call end_call in this same answer. "
            "No other words and no question: if work still needs their yes, you ring them for it. Only if their words are plainly about something else, go on as you were.)")
 
@@ -312,6 +314,9 @@ class Phone:
         s, seen = agent.session, 0.0
         while not s.done.is_set():
             await asyncio.sleep(0.3)
+            if getattr(s, "_hangup_at", 0) and self.held and (got := self._answer(s)) and not got[1] and time.time() - got[0] < REPLY_S:
+                s._hangup_at = time.time()  # asked and not answered yet: ringing back for it is often missed
+                continue
             new = [(at, t) for at, _, t in list(s._user_speech) if at > seen]
             if not new or time.time() - new[-1][0] < OVER_S or self.recorder:
                 continue
@@ -321,7 +326,7 @@ class Phone:
             log.info("they asked to hang up and the voice went on; telling it")
             if going := self.working or self.pending():
                 self.ring_back = True
-            s.notify(HANG_UP.format(said=said[-200:], work="You will ring them when the work is finished. " if going else ""), respond=True)
+            s.notify(ASK_FIRST if self.held else HANG_UP.format(said=said[-200:], work="You will ring them when the work is finished. " if going else ""), respond=True)
 
     async def _recent_work(self) -> str:
         text = self.recent()
