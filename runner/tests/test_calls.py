@@ -154,3 +154,25 @@ def test_a_text_becomes_a_pdf(tmp_path):
     pdf.make(p, "ملخص", "## الأرقام\n- إجمالي 13,864 order\n1. نراجع\nPlain line\n" + "كلام طويل " * 900)
     data = p.read_bytes()
     assert data.startswith(b"%PDF") and data.count(b"/Type /Page\n") > 1
+
+
+def test_a_spoken_sentence_comes_bare_from_either_kind_of_answer():
+    import base64
+    import io
+    import wave
+
+    import httpx
+
+    from alzengebari_runner import spare
+    bare, out = b"\1\0" * 100, io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setparams((1, 2, 24_000, 0, "NONE", ""))
+        w.writeframes(bare)
+    for sound in (bare, out.getvalue()):
+        answer = {"candidates": [{"content": {"parts": [{"inlineData": {"data": base64.b64encode(sound).decode()}}]}}]}
+        seen = []
+
+        def reply(req):
+            seen.append(req.url.path)  # noqa: B023
+            return httpx.Response(200, json=answer) if len(seen) > 1 else httpx.Response(429)  # noqa: B023
+        assert spare.speak("k", "آه", "v", transport=httpx.MockTransport(reply)) == bare and len(seen) == 2

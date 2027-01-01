@@ -267,11 +267,21 @@ class Either:
         await self.active.close()
 
 
-SPEAK_MODELS = ("gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts")
+SPEAK_MODELS = ("gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts")
 
 
 def slug(voice: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in voice)[:40]
+
+
+def _bare(sound: bytes) -> bytes:
+    """Some models answer with a WAV file, some with the bare samples."""
+    if not sound.startswith(b"RIFF"):
+        return sound
+    with wave.open(io.BytesIO(sound)) as w:
+        if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, 24_000):
+            raise RuntimeError("speech came in another format")
+        return w.readframes(w.getnframes())
 
 
 def speak(key: str, text: str, voice: str, *, transport: httpx.BaseTransport | None = None) -> bytes:
@@ -281,12 +291,12 @@ def speak(key: str, text: str, voice: str, *, transport: httpx.BaseTransport | N
         for name in dict.fromkeys((voice, "Sulafat")):
             for model in SPEAK_MODELS:
                 r = http.post(f"{API}/models/{model}:generateContent", headers={"x-goog-api-key": key}, json={
-                    "contents": [{"role": "user", "parts": [{"text": f"قولي بالمصري وبهدوء: {text}"}]}],
+                    "contents": [{"role": "user", "parts": [{"text": text}]}],
                     "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": name}}}}})
                 if r.status_code == 200:
                     parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}]
                     if data := (parts[0].get("inlineData") or {}).get("data"):
-                        return base64.b64decode(data)
+                        return _bare(base64.b64decode(data))
                 why = f"HTTP {r.status_code}"
     raise RuntimeError(f"speech failed: {why}")
 
