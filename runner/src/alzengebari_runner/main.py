@@ -200,12 +200,16 @@ class Runner:
     # work for the laptop: runs beside the conversation, so the assistant keeps answering
     def to_laptop(self, request: str, call: bool = False) -> str:
         """`call`: they want to be rung with the result."""
-        w = WORK.get()
+        w, on = WORK.get(), bool(self.line and self.line.online)
+        if w and w.ring and not on:  # news is for now; it does not wait
+            return "The laptop is off and nothing was handed over. Answer now from the notes and say their time."
         if w:
             w.laptop = True
             if w.set and self.policy and self.policy.outside:  # nobody is asked at this hour, so nothing it read may shape the request
                 request = w.text
-        on = bool(self.line and self.line.online)
+            if w.ring:
+                request += ("\n\n(This comes round by itself and nobody is there to approve a step. Read only, with the tools that need no approval: "
+                            "files, chats, reports, systems and mail. Run no commands. Say what is new, in a few plain sentences.)")
         ready = bool(self.phone and self.phone.ready)
         tid = self.journal.add_task(request)
         if self.phone and ready and call:
@@ -671,7 +675,8 @@ class Runner:
             self.read_outside()
         self.journal.set("notes", (self.journal.get("notes") + f"\nWork set for this time: {w.text[:500]}\nResult: {answer[:1500]}\n")[-6000:])
         self.read_data()
-        await self._give(answer)
+        if not (news and w.laptop):  # its news is what the laptop finds, which comes by itself
+            await self._give(answer)
         if news and not w.laptop and self.phone and self.phone.ready and not self._quiet():
             self._spawn(self.phone.news(answer))
 

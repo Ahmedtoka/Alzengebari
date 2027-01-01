@@ -399,6 +399,21 @@ def test_set_work_needs_no_card_and_sends_the_users_own_words(tmp_path):
         r.agent.fn = fn
         await r._set_work("آخر أخبار المشروع", True)
         await until(lambda: rung)
-        assert asked == ["allow", "ask"] and ran == ["آخر أخبار المشروع"] and "خبر" in rung[0][1]
+        assert asked == ["allow", "ask"] and ran[0].startswith("آخر أخبار المشروع\n") and "امسح" not in ran[0] and "no commands" in ran[0] and "خبر" in rung[0][1]
         assert r.policy.decide("mcp__phone__run_on_laptop", {"request": "x"}).kind == "ask"  # only while it runs
+    asyncio.run(go())
+
+
+def test_news_does_not_wait_for_a_laptop_that_is_off(tmp_path):
+    async def go():
+        r, relay, p, rung = phoned(tmp_path)
+        r.line.online = False
+
+        async def fn(text):
+            assert "off" in r.to_laptop("x")
+            return "آخر المعروف الساعة 3"
+        r.agent.fn = fn
+        await r._set_work("أخبار", True)
+        await until(lambda: rung)
+        assert "آخر المعروف" in rung[0][1] and not r.journal.tasks() and len(relay.sent) == 1
     asyncio.run(go())
