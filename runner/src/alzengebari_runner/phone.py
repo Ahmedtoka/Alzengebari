@@ -27,6 +27,7 @@ class Work:
     ring: bool = False  # they want to be rung with what it finds
     laptop: bool = False  # it went on to the laptop, so its own answer is not the result
     agreed: bool = False  # a yes to several requests together covered it, and is not used yet
+    set: bool = False  # the user set it for this time; its text is theirs
     done: bool = False
     started: bool = False  # its turn has come
     reads: object = None  # what had been read from other people when that yes was given

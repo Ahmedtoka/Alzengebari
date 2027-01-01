@@ -59,6 +59,7 @@ class Policy:
         self.reports: set[str] = set()
         self.systems: set[str] = set()
         self.desk = False
+        self.set_work = False  # work the user set earlier is running: whatever it read, the laptop is given the user's own text
         self.reads = 0  # times something other people wrote was read
         self.study: set[str] = set()  # a market study: these tools, the search and pages it finds, and nothing else
         # This conversation has read words that are not the user's: work it starts elsewhere or later needs a tap.
@@ -166,6 +167,8 @@ class Policy:
 
     def _mind(self, name: str, args: dict[str, Any]) -> Decision:
         """What would outlive a conversation that a web page or a shared file could have steered."""
+        if name == LAPTOP and self.set_work:
+            return Decision("allow")
         if name == LAPTOP:
             return self._ask(START_WORK, with_files(args))
         if name == "research_brand":

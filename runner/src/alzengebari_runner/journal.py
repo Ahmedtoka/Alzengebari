@@ -148,7 +148,8 @@ class Journal:
         cur = self.db.execute("INSERT INTO reminders (due, how, text, repeat, hours) VALUES (?, ?, ?, ?, ?)",
                               (int(due.timestamp()), how, clean(text, 2000), repeat, hours))
         self.add("reminder", f"ميعاد جديد {due:%Y-%m-%d %H:%M}", text)
-        return {"id": cur.lastrowid, "at": f"{due:%Y-%m-%d %H:%M}", **({"hours": hours} if hours else {})}
+        then = {"then": f"{next_time(due, step, hours, due.timestamp()):%Y-%m-%d %H:%M}"} if step else {}
+        return {"id": cur.lastrowid, "at": f"{due:%Y-%m-%d %H:%M}", **({"hours": hours} if hours else {}), **then}
 
     def reminders(self) -> list[dict[str, Any]]:
         return [{**dict(r), "at": f"{datetime.fromtimestamp(r['due']):%Y-%m-%d %H:%M}"}

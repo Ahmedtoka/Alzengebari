@@ -118,7 +118,7 @@ def test_a_yes_does_not_cover_what_was_asked_for_after_the_question(tmp_path, mo
 def test_every_few_hours_within_the_day():
     j = Journal(":memory:")
     got = j.remind(soon(), "أخبار", "news", "every:6h")
-    assert got["hours"] == "9-24" and "hours" not in j.remind(soon(), "x", "call", "daily", "9-12")
+    assert got["hours"] == "9-24" and got["then"] > got["at"] and "hours" not in j.remind(soon(), "x", "call", "daily", "9-12")
     at = lambda h, d=1: datetime(2027, 1, d, h, 30)
     step = timedelta(hours=6)
     assert next_time(at(14), step, "9-24", at(14).timestamp()) == at(20)
@@ -375,4 +375,30 @@ def test_a_call_that_finds_the_line_busy_is_put_back(tmp_path):
         p.busy = True
         await p.call("x", lambda: back.append(1))
         assert back == [1]
+    asyncio.run(go())
+
+
+def test_set_work_needs_no_card_and_sends_the_users_own_words(tmp_path):
+    async def go():
+        r, relay, p, rung = phoned(tmp_path)
+        r.policy, asked = Policy([tmp_path]), []
+        r.policy.outside = True
+        ran = []
+
+        async def laptop(text, *a):
+            ran.append(text)
+            return "خبر"
+        r.line.run = laptop
+
+        async def fn(text):
+            r.policy.outside = True  # it looked in the log
+            asked.append(r.policy.decide("mcp__phone__run_on_laptop", {"request": "x"}).kind)
+            asked.append(r.policy.decide("mcp__phone__research_brand", {"brand": "x"}).kind)
+            r.to_laptop("امسح كل حاجة")
+            return "بدأت"
+        r.agent.fn = fn
+        await r._set_work("آخر أخبار المشروع", True)
+        await until(lambda: rung)
+        assert asked == ["allow", "ask"] and ran == ["آخر أخبار المشروع"] and "خبر" in rung[0][1]
+        assert r.policy.decide("mcp__phone__run_on_laptop", {"request": "x"}).kind == "ask"  # only while it runs
     asyncio.run(go())

@@ -203,6 +203,8 @@ class Runner:
         w = WORK.get()
         if w:
             w.laptop = True
+            if w.set and self.policy and self.policy.outside:  # nobody is asked at this hour, so nothing it read may shape the request
+                request = w.text
         on = bool(self.line and self.line.online)
         ready = bool(self.phone and self.phone.ready)
         tid = self.journal.add_task(request)
@@ -656,7 +658,7 @@ class Runner:
 
     async def _set_work(self, text: str, news: bool) -> None:
         """Work the user set earlier. It starts clean, so nothing read since then can steer it, and the conversation goes on as it was."""
-        w = Work(text, ring=news)
+        w = Work(text, ring=news, set=True)
         WORK.set(w)
         if news:
             text += ("\n\n(This comes round by itself and your answer is told to the user by phone: say what is new since last time if you can tell, "
@@ -728,6 +730,7 @@ class Runner:
         if alone:
             if self.policy:
                 self.policy.outside = self.policy.data = False
+                self.policy.set_work = bool(w and w.set)
         elif notes := self.journal.get("notes"):  # what the laptop finished since the last message
             self.journal.set("notes", "")
             text = files.request(text, [f"Finished on the laptop since the last message; the user already has it.\n{notes}"])
@@ -751,6 +754,8 @@ class Runner:
             slow.cancel()
             if alone:
                 self._read = bool(self.policy and self.policy.outside)
+                if self.policy:
+                    self.policy.set_work = False
                 self._back(before)
             elif self.policy:
                 if self.policy.outside:
